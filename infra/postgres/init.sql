@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS alert_config (
     enabled       BOOLEAN   NOT NULL DEFAULT true,
     recipients    TEXT[]    NOT NULL DEFAULT '{}',
     cpu_threshold NUMERIC   NOT NULL DEFAULT 90,
+    cpu_sustain_min INT     NOT NULL DEFAULT 5,       -- CPU가 기준 이상으로 이어져야 위험이 되는 시간(분)
     mem_threshold NUMERIC   NOT NULL DEFAULT 95,
     disk_warn     NUMERIC   NOT NULL DEFAULT 85,
     disk_crit     NUMERIC   NOT NULL DEFAULT 90,
@@ -100,6 +101,9 @@ CREATE TABLE IF NOT EXISTS synthetic_monitors (
     enabled          BOOLEAN NOT NULL DEFAULT TRUE,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 사이트별 '느림' 기준(ms). 기존 DB는 아래 ALTER로 기본값 3000을 채움
+ALTER TABLE synthetic_monitors ADD COLUMN IF NOT EXISTS slow_ms INT NOT NULL DEFAULT 3000;
 
 CREATE TABLE IF NOT EXISTS synthetic_results (
     id                BIGSERIAL PRIMARY KEY,

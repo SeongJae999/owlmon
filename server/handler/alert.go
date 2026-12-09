@@ -91,6 +91,13 @@ func (h *AlertHandler) SetConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "잘못된 요청 형식", http.StatusBadRequest)
 		return
 	}
+	// 지속 시간을 모르는 요청(옛 화면)은 저장돼 있던 값을 그대로 두고, 아는 요청은 1~60분만 받음
+	if _, ok := keys["cpu_sustain_min"]; !ok {
+		cfg.CPUSustain = h.store.Get().CPUSustain
+	} else if cfg.CPUSustain < 1 || cfg.CPUSustain > alert.MaxCPUSustainMin {
+		http.Error(w, "CPU 지속 시간은 1~60분이어야 합니다", http.StatusBadRequest)
+		return
+	}
 	// channels를 모르는 요청(배포 전에 열어 둔 화면 등)은 문자 게이트웨이·웹훅 설정을 건드리지 않음.
 	// 다시 읽어 채워 넣으면 읽기 실패(빈 값 반환)나 동시 저장 때 설정이 지워짐
 	_, hasChannels := keys["channels"]

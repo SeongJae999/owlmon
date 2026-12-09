@@ -9,7 +9,18 @@ export interface SyntheticMonitor {
   expected_keyword: string
   interval_seconds: number
   timeout_seconds: number
+  slow_ms?: number // 사이트별 '느림' 기준(ms) — 없거나 0이면 기본 3000
   enabled: boolean
+}
+
+export const DEFAULT_SLOW_MS = 3000
+
+// 웹사이트 화면·지금 상태·상황판이 모두 이 함수로 '느림'을 판단 — 기준이 한 곳에만 있게
+export function slowMsOf(m: Pick<SyntheticMonitor, 'slow_ms'>): number {
+  return m.slow_ms && m.slow_ms > 0 ? m.slow_ms : DEFAULT_SLOW_MS
+}
+export function isSlow(m: Pick<SyntheticMonitor, 'slow_ms'>, r?: Pick<SyntheticResult, 'success' | 'response_time_ms'>): boolean {
+  return !!r && r.success && r.response_time_ms > slowMsOf(m)
 }
 
 export interface SyntheticResult {

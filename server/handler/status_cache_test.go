@@ -71,6 +71,8 @@ func (p *countingProm) kind(q string) string {
 		return "7d"
 	case strings.Contains(q, "timestamp("):
 		return "now"
+	case strings.Contains(q, "min_over_time(system_cpu_usage_percent"):
+		return "cpuSustained"
 	case strings.Contains(q, "system_cpu_usage_percent"):
 		return "cpu"
 	}
@@ -168,6 +170,7 @@ func TestSnapshotAckIsNotCached(t *testing.T) {
 	p.set("7d", promVector(row("web-01", now)))
 	p.set("now", promVector(row("web-01", now)))
 	p.set("cpu", promVector(row("web-01", 99)))
+	p.set("cpuSustained", promVector(row("web-01", 99)))
 	h.checker = alert.NewChecker("", nil, chatConfig{}, nil)
 
 	if a := h.snapshot().Alerts; len(a) != 1 || a[0].Acked {
@@ -284,5 +287,30 @@ func TestFreshnessCarriesAgentIP(t *testing.T) {
 	}
 	if h.snapshot().Failed {
 		t.Fatal("IP 조회 실패가 상태 조회 실패로 번짐")
+	}
+}
+
+// 화면의 서버 상태도 알림처럼 — 순간값이 높아도 5분 내내 이어지지 않았으면 위험이 아니고, 이어졌으면 위험
+func TestSnapshotCPUAlertNeedsSustained(t *testing.T) {
+	now := float64(time.Now().Unix())
+	p, h := newCountingProm(t)
+	p.set("7d", promVector(row("web-01", now)))
+	p.set("now", promVector(row("web-01", now)))
+	p.set("cpu", promVector(row("web-01", 99)))
+	p.set("cpuSustained", promVector(row("web-01", 40))) // 5분 최저 40 = 짧은 급증
+
+	s := h.snapshot()
+	if len(s.Alerts) != 0 {
+		t.Fatalf("짧은 급증이 위험으로 보임: %+v", s.Alerts)
+	}
+	if s.CPU["web-01"] != 99 {
+		t.Fatalf("막대용 순간값은 그대로여야 함: %v", s.CPU)
+	}
+
+	p.set("cpuSustained", promVector(row("web-01", 95)))
+	expire(&h.promCache)
+	a := h.snapshot().Alerts
+	if len(a) != 1 || a[0].Category != "cpu" || !strings.Contains(a[0].Message, "5분 이상 지속") {
+		t.Fatalf("지속 CPU는 위험이어야 함: %+v", a)
 	}
 }

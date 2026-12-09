@@ -17,11 +17,17 @@ func NewSyntheticStore(pool *pgxpool.Pool) *SyntheticStore {
 	return &SyntheticStore{pool: pool}
 }
 
+// EnsureColumns — init.sql은 새 DB에서만 돌기 때문에 기존 운영 DB에도 생기도록 기동 시 추가 (기존 행은 기본 3000ms)
+func (s *SyntheticStore) EnsureColumns(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `ALTER TABLE synthetic_monitors ADD COLUMN IF NOT EXISTS slow_ms INT NOT NULL DEFAULT 3000`)
+	return err
+}
+
 // List는 등록된 모니터를 모두 반환합니다.
 func (s *SyntheticStore) List(ctx context.Context) ([]synthetic.Monitor, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, url, method, expected_status, expected_keyword,
-		       interval_seconds, timeout_seconds, enabled
+		       interval_seconds, timeout_seconds, enabled, slow_ms
 		  FROM synthetic_monitors
 		 ORDER BY id`)
 	if err != nil {
@@ -34,7 +40,7 @@ func (s *SyntheticStore) List(ctx context.Context) ([]synthetic.Monitor, error) 
 		var m synthetic.Monitor
 		if err := rows.Scan(
 			&m.ID, &m.Name, &m.URL, &m.Method, &m.ExpectedStatus, &m.ExpectedKeyword,
-			&m.IntervalSeconds, &m.TimeoutSeconds, &m.Enabled,
+			&m.IntervalSeconds, &m.TimeoutSeconds, &m.Enabled, &m.SlowMs,
 		); err != nil {
 			return nil, err
 		}
@@ -47,11 +53,11 @@ func (s *SyntheticStore) List(ctx context.Context) ([]synthetic.Monitor, error) 
 func (s *SyntheticStore) Add(ctx context.Context, m synthetic.Monitor) (synthetic.Monitor, error) {
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO synthetic_monitors
-			(name, url, method, expected_status, expected_keyword, interval_seconds, timeout_seconds, enabled)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+			(name, url, method, expected_status, expected_keyword, interval_seconds, timeout_seconds, enabled, slow_ms)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		RETURNING id`,
 		m.Name, m.URL, m.Method, m.ExpectedStatus, m.ExpectedKeyword,
-		m.IntervalSeconds, m.TimeoutSeconds, m.Enabled,
+		m.IntervalSeconds, m.TimeoutSeconds, m.Enabled, m.SlowThreshold(),
 	).Scan(&m.ID)
 	return m, err
 }
@@ -61,10 +67,10 @@ func (s *SyntheticStore) Update(ctx context.Context, m synthetic.Monitor) error 
 	_, err := s.pool.Exec(ctx, `
 		UPDATE synthetic_monitors
 		   SET name=$2, url=$3, method=$4, expected_status=$5, expected_keyword=$6,
-		       interval_seconds=$7, timeout_seconds=$8, enabled=$9
+		       interval_seconds=$7, timeout_seconds=$8, enabled=$9, slow_ms=$10
 		 WHERE id=$1`,
 		m.ID, m.Name, m.URL, m.Method, m.ExpectedStatus, m.ExpectedKeyword,
-		m.IntervalSeconds, m.TimeoutSeconds, m.Enabled,
+		m.IntervalSeconds, m.TimeoutSeconds, m.Enabled, m.SlowThreshold(),
 	)
 	return err
 }

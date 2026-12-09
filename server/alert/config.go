@@ -3,6 +3,7 @@ package alert
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 )
@@ -12,6 +13,7 @@ type AlertConfig struct {
 	Enabled      bool     `json:"enabled"`
 	Recipients   []string `json:"recipients"`    // 수신자 이메일 목록
 	CPUThreshold float64  `json:"cpu_threshold"` // CPU 위험 임계값 (%)
+	CPUSustain   int      `json:"cpu_sustain_min"` // CPU가 임계값 이상으로 이어져야 위험이 되는 시간 (분, 기본 5)
 	MemThreshold float64  `json:"mem_threshold"` // 메모리 위험 임계값 (%)
 	DiskWarn     float64  `json:"disk_warn"`     // 디스크 경고 임계값 (%)
 	DiskCrit     float64  `json:"disk_crit"`     // 디스크 위험 임계값 (%)
@@ -56,11 +58,31 @@ type Escalation struct {
 	Phones     []string `json:"phones"`
 }
 
+const (
+	DefaultCPUSustainMin = 5
+	MaxCPUSustainMin     = 60
+)
+
+// CPUSustainMin은 쓸 지속 시간(분) — 설정이 비었거나(옛 설정·옛 화면) 범위 밖이면 기본 5분
+func (c AlertConfig) CPUSustainMin() int {
+	if c.CPUSustain < 1 || c.CPUSustain > MaxCPUSustainMin {
+		return DefaultCPUSustainMin
+	}
+	return c.CPUSustain
+}
+
+// SustainedCPUQuery는 호스트별로 "최근 min분 내내" 이어진 CPU 최저값을 구함 — 기준 이상이면 그 시간 내내 넘었다는 뜻.
+// 에이전트가 min분 전부터 있던 호스트만 나옴(offset 조건) — 막 등록된 서버는 데이터가 짧아 오판하지 않게. 서버 checker와 화면 상태가 같은 식을 씀
+func SustainedCPUQuery(min int) string {
+	return fmt.Sprintf(`max by (host_name)(min_over_time(system_cpu_usage_percent[%dm])) and on(host_name) max by (host_name)(system_cpu_usage_percent offset %dm)`, min, min)
+}
+
 func defaultConfig() *AlertConfig {
 	return &AlertConfig{
 		Enabled:      true,
 		Recipients:   []string{},
 		CPUThreshold: 90,
+		CPUSustain:   DefaultCPUSustainMin,
 		MemThreshold: 95,
 		DiskWarn:     85,
 		DiskCrit:     90,

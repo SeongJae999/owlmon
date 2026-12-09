@@ -23,7 +23,11 @@ func NewAlertConfigStore(pool *pgxpool.Pool) *AlertConfigStore {
 
 // init.sql은 새 DB에서만 돌기 때문에 기존 운영 DB에도 생기도록 기동 시 추가
 func (s *AlertConfigStore) EnsureColumns(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `ALTER TABLE alert_config ADD COLUMN IF NOT EXISTS channels JSONB NOT NULL DEFAULT '{}'`)
+	if _, err := s.pool.Exec(ctx, `ALTER TABLE alert_config ADD COLUMN IF NOT EXISTS channels JSONB NOT NULL DEFAULT '{}'`); err != nil {
+		return err
+	}
+	// 기존 행도 기본 5분으로 채워짐
+	_, err := s.pool.Exec(ctx, `ALTER TABLE alert_config ADD COLUMN IF NOT EXISTS cpu_sustain_min INT NOT NULL DEFAULT 5`)
 	return err
 }
 
@@ -44,6 +48,8 @@ func (s *AlertConfigStore) Get() alert.AlertConfig {
 		&cfg.DiskWarn,
 		&cfg.DiskCrit,
 	)
+	// 지속 시간도 따로 — 칸이 없는 DB에서 위 임계값 읽기가 같이 실패하면 안 됨. 읽기 실패 땐 기본 5분 유지
+	_ = s.pool.QueryRow(ctx, `SELECT cpu_sustain_min FROM alert_config WHERE id = 1`).Scan(&cfg.CPUSustain)
 	// 따로 읽음 — 컬럼 추가가 실패한 DB에서도 수신자·임계값은 그대로 읽혀야 함 (한 번에 읽으면 전부 기본값이 됨)
 	var raw []byte
 	if err := s.pool.QueryRow(ctx, `SELECT channels FROM alert_config WHERE id = 1`).Scan(&raw); err == nil {
@@ -108,7 +114,14 @@ func (s *AlertConfigStore) save(ctx context.Context, cfg alert.AlertConfig, chan
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// 따로 저장 — 칸 추가(EnsureColumns)가 실패한 DB에서도 나머지 설정 저장은 막지 않음
+	if _, err := s.pool.Exec(ctx, `UPDATE alert_config SET cpu_sustain_min = $1 WHERE id = 1`, cfg.CPUSustainMin()); err != nil {
+		log.Printf("CPU 지속 시간 저장 실패: %v", err)
+	}
+	return nil
 }
 
 func defaultAlertConfig() alert.AlertConfig {
@@ -116,6 +129,7 @@ func defaultAlertConfig() alert.AlertConfig {
 		Enabled:      true,
 		Recipients:   []string{},
 		CPUThreshold: 90,
+		CPUSustain:   alert.DefaultCPUSustainMin,
 		MemThreshold: 95,
 		DiskWarn:     85,
 		DiskCrit:     90,

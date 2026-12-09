@@ -186,12 +186,14 @@ export default function AlertSettings({ onSave }: Props) {
             <div className="flex items-center gap-2 px-1">
               <AlertTriangle size={16} className="text-amber-400" />
               <label className="text-sm font-bold text-base-200">임계값 설정</label>
-              <span className="text-xs text-base-500 font-normal">(1–100 %)</span>
+              <span className="text-xs text-base-500 font-normal">(1–100 %) · CPU는 기준 이상이 지속 시간 동안 이어질 때만 위험(순간 급증은 알리지 않음)</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-base-800/40 rounded-xl border border-base-700">
               <ThresholdField label="CPU 위험" value={localCfg.cpu_threshold}
                 onChange={v => setLocalCfg({ ...localCfg, cpu_threshold: v })} />
+              <ThresholdField label="CPU 위험 지속 시간" unit="분" max={60} value={localCfg.cpu_sustain_min ?? 5}
+                onChange={v => setLocalCfg({ ...localCfg, cpu_sustain_min: v })} />
               <ThresholdField label="메모리 위험" value={localCfg.mem_threshold}
                 onChange={v => setLocalCfg({ ...localCfg, mem_threshold: v })} />
               <ThresholdField label="디스크 주의" value={localCfg.disk_warn}
@@ -239,7 +241,7 @@ export default function AlertSettings({ onSave }: Props) {
   )
 }
 
-function ThresholdField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+function ThresholdField({ label, value, onChange, unit = '%', max = 100 }: { label: string; value: number; onChange: (v: number) => void; unit?: string; max?: number }) {
   // 빈 칸 허용을 위해 로컬 string 상태로 관리 (Number('') = 0 버그 회피)
   const [raw, setRaw] = useState(String(value))
   useEffect(() => { setRaw(String(value)) }, [value])
@@ -249,13 +251,13 @@ function ThresholdField({ label, value, onChange }: { label: string; value: numb
       <span className="text-xs font-bold text-base-300">{label}</span>
       <div className="flex items-center gap-2">
         <input
-          type="number" min={1} max={100} inputMode="numeric"
+          type="number" min={1} max={max} inputMode="numeric"
           value={raw}
           onChange={e => {
             const v = e.target.value
             setRaw(v)
             const n = Number(v)
-            if (v !== '' && Number.isFinite(n) && n >= 1 && n <= 100) onChange(n)
+            if (v !== '' && Number.isFinite(n) && n >= 1 && n <= max) onChange(n)
           }}
           onBlur={e => {
             if (!e.target.value.trim() || Number(e.target.value) <= 0) {
@@ -264,7 +266,7 @@ function ThresholdField({ label, value, onChange }: { label: string; value: numb
           }}
           className="w-16 bg-base-800 border border-base-700 rounded-lg px-2 py-1.5 text-sm font-bold text-base-200 text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
         />
-        <span className="text-xs font-bold text-base-400">%</span>
+        <span className="text-xs font-bold text-base-400">{unit}</span>
       </div>
     </div>
   )

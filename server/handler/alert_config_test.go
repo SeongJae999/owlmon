@@ -59,3 +59,25 @@ func TestSetConfigSkipsChannelsWrite(t *testing.T) {
 		t.Fatalf("keep channels: %d kept=%d %+v", w.Code, st.kept, st.c)
 	}
 }
+
+func TestSetConfigCPUSustain(t *testing.T) {
+	st := &memAlertConfig{alert.AlertConfig{CPUSustain: 8}}
+	h := NewAlertHandler(st, nil, nil)
+	post := func(body string) int {
+		w := httptest.NewRecorder()
+		h.SetConfig(w, httptest.NewRequest(http.MethodPost, "/api/alert/config", strings.NewReader(body)))
+		return w.Code
+	}
+	// 지속 시간을 모르는 옛 화면의 저장은 값을 건드리지 않음
+	if c := post(`{"enabled":true,"cpu_threshold":90}`); c != http.StatusOK || st.c.CPUSustain != 8 {
+		t.Fatalf("absent cpu_sustain_min 덮어씀: %d %d", c, st.c.CPUSustain)
+	}
+	if c := post(`{"cpu_sustain_min":3}`); c != http.StatusOK || st.c.CPUSustain != 3 {
+		t.Fatalf("저장 안 됨: %d %d", c, st.c.CPUSustain)
+	}
+	for _, bad := range []string{`{"cpu_sustain_min":0}`, `{"cpu_sustain_min":61}`} {
+		if c := post(bad); c != http.StatusBadRequest || st.c.CPUSustain != 3 {
+			t.Fatalf("%s 거부해야 함: %d %d", bad, c, st.c.CPUSustain)
+		}
+	}
+}

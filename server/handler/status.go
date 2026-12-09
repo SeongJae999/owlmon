@@ -214,6 +214,8 @@ const (
 // Prometheus 결과만 캐시한다 — 임계치·확인·점검은 요청마다 최신으로 합쳐야 확인 버튼이 바로 반영된다
 type promStatus struct {
 	cpu, mem, disk []promResult
+	cpuSustained   []promResult // 최근 N분 내내 이어진 CPU 최저값 — 위험 판정용 (cpu는 막대용 순간값)
+	cpuSustainMin  int
 	seen           map[string]time.Time // nil이면 마지막 수신 시각을 몰라 끊김 판정을 건너뛴다
 	ips            map[string]string    // 에이전트가 보낸 관리 IP — 화면이 IP 대역으로 그룹을 자동 지정
 	failed         bool
@@ -228,6 +230,7 @@ func (h *StatusHandler) fetchProm() (promStatus, error) {
 		"max by (host_name) (timestamp(system_cpu_usage_percent))",
 		"max by (host_name, host_ip) (timestamp(owlmon_agent_info))",
 	}
+	sustainMin := h.configStore.Get().CPUSustainMin()
 	// 꺼진 지 5분이 넘으면 lookback에서 빠져 최신 시각 쿼리에 안 나온다. 7일 이력은 무거워 가끔만 보고 그사이엔 메모리에 이어 붙인다
 	full := now.Sub(h.seenFullAt) >= seenFullEvery || now.Sub(h.seenAt) >= seenGap
 	if full {
@@ -235,6 +238,8 @@ func (h *StatusHandler) fetchProm() (promStatus, error) {
 			"max by (host_name) (max_over_time(timestamp(system_cpu_usage_percent)[7d:5m]))",
 			"max by (host_name, host_ip) (max_over_time(timestamp(owlmon_agent_info)[7d:5m]))")
 	}
+	qSustain := len(queries)
+	queries = append(queries, alert.SustainedCPUQuery(sustainMin))
 	results := make([][]promResult, len(queries))
 	errs := make([]error, len(queries))
 	var wg sync.WaitGroup
@@ -247,7 +252,7 @@ func (h *StatusHandler) fetchProm() (promStatus, error) {
 	}
 	wg.Wait()
 
-	st := promStatus{cpu: results[0], mem: results[1], disk: results[2]}
+	st := promStatus{cpu: results[0], mem: results[1], disk: results[2], cpuSustained: results[qSustain], cpuSustainMin: sustainMin}
 	for i, err := range errs {
 		if err != nil {
 			log.Printf("[status] prometheus 조회 실패: %v", err)
@@ -338,15 +343,22 @@ func (h *StatusHandler) snapshot() fleetSnapshot {
 
 	cfg := h.configStore.Get()
 	for _, r := range st.cpu {
+		snap.CPU[r.metric["host_name"]] = r.value
+	}
+	// 위험은 서버 checker와 같이 기준 이상이 지속 시간 내내 이어진 서버만 — 막대 색(순간값)과 달리 짧은 급증은 위험이 아님
+	for _, r := range st.cpuSustained {
 		host := r.metric["host_name"]
-		snap.CPU[host] = r.value
 		if r.value >= cfg.CPUThreshold && !snap.Down[host] {
+			cur, ok := snap.CPU[host]
+			if !ok {
+				cur = r.value
+			}
 			snap.Alerts = append(snap.Alerts, ActiveAlert{
 				Host:     host,
 				Category: "cpu",
 				Severity: "critical",
-				Value:    r.value,
-				Message:  fmt.Sprintf("CPU %.1f%% (기준 %.0f%%)", r.value, cfg.CPUThreshold),
+				Value:    cur,
+				Message:  fmt.Sprintf("CPU %.1f%% (기준 %.0f%%, %d분 이상 지속)", cur, cfg.CPUThreshold, st.cpuSustainMin),
 			})
 		}
 	}

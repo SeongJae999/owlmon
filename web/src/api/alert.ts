@@ -4,6 +4,7 @@ export interface AlertConfig {
   enabled: boolean
   recipients: string[]
   cpu_threshold: number
+  cpu_sustain_min?: number // CPU가 기준 이상으로 이어져야 위험이 되는 시간(분), 기본 5
   mem_threshold: number
   disk_warn: number
   disk_crit: number

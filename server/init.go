@@ -93,6 +93,9 @@ func InitDB() *AppContext {
 		}
 		appCtx.SyntheticStore = db.NewSyntheticStore(pool)
 		appCtx.DPMStore = db.NewDPMStore(pool)
+		if err := appCtx.SyntheticStore.EnsureColumns(context.Background()); err != nil {
+			log.Printf("⚠️ 웹사이트 느림 기준 칸 준비 실패: %v", err)
+		}
 		appCtx.AgentStore = db.NewAgentStore(pool)
 		if err := appCtx.AgentStore.EnsureTables(context.Background()); err != nil {
 			log.Fatalf("에이전트 키 표 준비 실패 — 종료 (평문 키가 남지 않게): %v", err)

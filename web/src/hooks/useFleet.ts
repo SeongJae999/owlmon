@@ -4,7 +4,7 @@ import { useHosts, useAllHostStatuses, useAllHostMetrics, useAlertStatus, useMai
 import { serverToLocal } from '../utils/serverClock'
 import { getAlertConfig, thresholds, type ActiveAlert, type AckEntry } from '../api/alert'
 import { getSNMPStatus } from '../api/snmp'
-import { getSyntheticStatus } from '../api/synthetic'
+import { getSyntheticStatus, isSlow, slowMsOf } from '../api/synthetic'
 import { getSSLStatus } from '../api/ssl'
 import { getDPMStatus } from '../api/dpm'
 import { fetchAssets, locationText, type Asset } from '../api/asset'
@@ -267,9 +267,9 @@ export function useFleet() {
         // 점검 시각은 서버 시계 — 관제 PC 시계 차이를 빼서 비교. 응답이 늦은 점검은 시간 제한만큼 늦게 끝남
         sampledAt: s.latest ? serverToLocal(Date.parse(s.latest.checked_at)) : undefined,
         expectMs: Math.max(s.monitor.interval_seconds, s.monitor.timeout_seconds) * 2000 + 30_000,
-        state: !s.latest ? 'wait' : ok ? (s.latest.response_time_ms > 3000 ? 'warn' : 'ok') : 'crit',
+        state: !s.latest ? 'wait' : ok ? (isSlow(s.monitor, s.latest) ? 'warn' : 'ok') : 'crit',
         detail: !s.latest ? '첫 점검 대기' : ok
-          ? `응답 ${s.latest.response_time_ms}ms${s.latest.response_time_ms > 3000 ? ' (느림)' : ''}`
+          ? `응답 ${s.latest.response_time_ms}ms${isSlow(s.monitor, s.latest) ? ` (느림 · 기준 ${slowMsOf(s.monitor)}ms)` : ''}`
           : (s.latest.error || `HTTP ${s.latest.status_code}`),
         // Go 오류 원문은 앞에 요청 주소가 붙어 원인이 뒤에서 잘림 — 목록엔 원인만, 원문은 툴팁(detail)
         lead: s.latest && !ok && s.latest.error ? shortError(s.latest.error) : undefined,

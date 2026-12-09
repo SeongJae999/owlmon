@@ -230,6 +230,12 @@ func validateMonitor(m *synthetic.Monitor) string {
 	if m.TimeoutSeconds == 0 {
 		m.TimeoutSeconds = 10
 	}
+	if m.SlowMs == 0 {
+		m.SlowMs = synthetic.DefaultSlowMs
+	}
+	if m.SlowMs < synthetic.MinSlowMs || m.SlowMs > synthetic.MaxSlowMs {
+		return fmt.Sprintf("느림 기준은 %d~%dms 사이여야 합니다", synthetic.MinSlowMs, synthetic.MaxSlowMs)
+	}
 	return ""
 }
 

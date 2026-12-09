@@ -341,7 +341,9 @@ func (c *Checker) check() {
 	cpu, _ := c.query("max(system_cpu_usage_percent) by (host_name)")
 	mem, _ := c.query("max(system_memory_usage_percent) by (host_name)")
 	disk, _ := c.query("max(system_disk_usage_percent) by (host_name, mountpoint)")
-	c.checkMetric("CPU", "cpu", cpu, cfg.CPUThreshold, 0)
+	// CPU는 순간 급증에 울리지 않게 기준 이상이 지속 시간 내내 이어질 때만 위험 — 조회 실패(nil)면 이번 주기는 건너뜀
+	sustained, _ := c.query(SustainedCPUQuery(cfg.CPUSustainMin()))
+	c.checkCPU(sustained, cfg.CPUThreshold, cfg.CPUSustainMin())
 	c.checkMetric("메모리", "memory", mem, cfg.MemThreshold, 0)
 	c.checkDisk(disk, cfg.DiskWarn, cfg.DiskCrit)
 	c.checkRapidGrowth()
@@ -394,6 +396,27 @@ func (c *Checker) checkMetric(name, category string, results []metricResult, cri
 				body := fmt.Sprintf("호스트: %s\n항목: %s 사용률\n현재 값: %.1f%%\n\n정상 범위로 돌아왔습니다.", host, name, val)
 				c.sendAlert(host, category, "info", subject, body)
 			}
+		}
+	}
+}
+
+// checkCPU는 results(호스트별 최근 min분 최저 CPU)가 기준 이상일 때만 위험을 냄. 최저값이 기준 아래로 내려오면 복구(기존과 같이 한 번 내려오면 복구)
+func (c *Checker) checkCPU(results []metricResult, critical float64, min int) {
+	for _, r := range results {
+		host := r.metric["host_name"]
+		val := r.value
+		key := fmt.Sprintf("CPU:%s:critical", host)
+		if val >= critical {
+			if c.state.ShouldAlert(key) {
+				subject := fmt.Sprintf("[위험] %s CPU %.1f%% (%d분 이상 지속)", host, val, min)
+				body := fmt.Sprintf("호스트: %s\n항목: CPU 사용률\n상태: %.0f%% 이상이 %d분 이상 지속 (최근 %d분 최저 %.1f%%)\n임계값: %.0f%%\n\n짧은 급증이 아니라 계속 높은 상태입니다. 즉시 확인이 필요합니다.", host, critical, min, min, val, critical)
+				c.sendAlert(host, "cpu", "critical", subject, body)
+			}
+		} else if c.state.ClearIfFiring(key) {
+			c.state.ClearAck(host, "cpu", "critical")
+			subject := fmt.Sprintf("[복구] %s CPU 정상 복구 (%.1f%%)", host, val)
+			body := fmt.Sprintf("호스트: %s\n항목: CPU 사용률\n최근 %d분 최저 값: %.1f%%\n\n정상 범위로 돌아왔습니다.", host, min, val)
+			c.sendAlert(host, "cpu", "info", subject, body)
 		}
 	}
 }

@@ -23,7 +23,27 @@ type Monitor struct {
 	ExpectedKeyword string `json:"expected_keyword"`
 	IntervalSeconds int    `json:"interval_seconds"`
 	TimeoutSeconds  int    `json:"timeout_seconds"`
+	SlowMs          int    `json:"slow_ms"` // 이 응답 시간(ms)을 넘으면 '느림' — 사이트별. 0이면 기본 3000
 	Enabled         bool   `json:"enabled"`
+}
+
+const (
+	DefaultSlowMs = 3000
+	MinSlowMs     = 100
+	MaxSlowMs     = 120000
+)
+
+// SlowThreshold는 쓸 '느림' 기준(ms) — 옛 데이터·옛 화면처럼 비어 있으면 기본 3000
+func (m Monitor) SlowThreshold() int {
+	if m.SlowMs <= 0 {
+		return DefaultSlowMs
+	}
+	return m.SlowMs
+}
+
+// IsSlow는 성공한 점검이 이 사이트의 기준보다 느린지 — 실패는 느림이 아니라 장애
+func (m Monitor) IsSlow(r Result) bool {
+	return r.Success && r.ResponseTimeMs > m.SlowThreshold()
 }
 
 // Result는 단일 체크 결과입니다.

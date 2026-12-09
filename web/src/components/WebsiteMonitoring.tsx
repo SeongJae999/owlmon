@@ -9,7 +9,7 @@ import {
   type SSLCertStatus, type SSLDomain,
 } from '../api/ssl'
 import {
-  getSyntheticStatus, addSyntheticMonitor, deleteSyntheticMonitor, updateSyntheticMonitor, triggerSyntheticCheck,
+  slowMsOf, isSlow, DEFAULT_SLOW_MS, getSyntheticStatus, addSyntheticMonitor, deleteSyntheticMonitor, updateSyntheticMonitor, triggerSyntheticCheck,
   type SyntheticStatusItem,
 } from '../api/synthetic'
 import { cn } from '../utils/cn'
@@ -59,7 +59,7 @@ function urlToDomain(url: string): string {
 export default function WebsiteMonitoring() {
   const queryClient = useQueryClient()
   const [showAdd, setShowAdd] = useState(false)
-  const [form, setForm] = useState({ domain: '', port: 443, memo: '', includeSynthetic: true })
+  const [form, setForm] = useState({ domain: '', port: 443, memo: '', includeSynthetic: true, slowMs: String(DEFAULT_SLOW_MS) })
   const [deleteTarget, setDeleteTarget] = useState<{ sslId: number; synId?: number; domain: string } | null>(null)
   const [editTarget, setEditTarget] = useState<{ ssl: SSLDomain; syn?: SyntheticStatusItem } | null>(null)
 
@@ -123,6 +123,7 @@ export default function WebsiteMonitoring() {
             expected_keyword: '',
             interval_seconds: 300,
             timeout_seconds: 10,
+            slow_ms: parseSlowMs(f.slowMs),
             enabled: true,
           })
         } catch (e) {
@@ -139,7 +140,7 @@ export default function WebsiteMonitoring() {
       ])
       checkSSLMutation.mutate()
       setShowAdd(false)
-      setForm({ domain: '', port: 443, memo: '', includeSynthetic: true })
+      setForm({ domain: '', port: 443, memo: '', includeSynthetic: true, slowMs: String(DEFAULT_SLOW_MS) })
     },
   })
 
@@ -277,6 +278,20 @@ export default function WebsiteMonitoring() {
             </span>
           </label>
 
+          {form.includeSynthetic && (
+            <div className="space-y-1.5 max-w-xs">
+              <label className="text-xs font-bold text-base-400 ml-1">느림 기준 (ms)</label>
+              <input
+                type="number" min={100} inputMode="numeric"
+                className="w-full bg-base-800 border border-base-800 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition tabular-nums"
+                value={form.slowMs}
+                onChange={e => setForm({...form, slowMs: e.target.value})}
+                onBlur={() => setForm(prev => ({...prev, slowMs: String(parseSlowMs(prev.slowMs))}))}
+              />
+              <p className="text-xs text-base-500 ml-1">응답이 이 시간보다 오래 걸리면 '느림'(주의)으로 표시 · 기본 {DEFAULT_SLOW_MS}ms</p>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -365,6 +380,13 @@ export default function WebsiteMonitoring() {
   )
 }
 
+// 느림 기준 입력값 → ms. 빈 칸·범위 밖은 기본/한계로 맞춤 (서버는 100~120000)
+function parseSlowMs(raw: string): number {
+  const n = Math.round(Number(raw))
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_SLOW_MS
+  return Math.min(120000, Math.max(100, n))
+}
+
 // ─── 수정 모달 ────────────────────────────────────
 function EditModal({
   ssl, syn, onClose, onSaved,
@@ -377,6 +399,7 @@ function EditModal({
   const [memo, setMemo] = useState(ssl.memo)
   const initialMin = String((syn?.monitor.interval_seconds ?? 300) / 60)
   const [synIntervalStr, setSynIntervalStr] = useState(initialMin) // 입력 중 빈 칸 허용 위해 문자열
+  const [slowStr, setSlowStr] = useState(String(syn ? slowMsOf(syn.monitor) : DEFAULT_SLOW_MS))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -391,11 +414,13 @@ function EditModal({
         const parsed = Number(synIntervalStr)
         const minutes = Number.isFinite(parsed) && parsed > 0 ? parsed : 5 // 빈 칸/0 → 기본 5분
         const intervalSec = Math.max(60, Math.round(minutes * 60))
-        if (intervalSec !== syn.monitor.interval_seconds || !syn.monitor.enabled) {
+        const slowMs = parseSlowMs(slowStr)
+        if (intervalSec !== syn.monitor.interval_seconds || !syn.monitor.enabled || slowMs !== slowMsOf(syn.monitor)) {
           await updateSyntheticMonitor(syn.monitor.id, {
             ...syn.monitor,
             enabled: true,
             interval_seconds: intervalSec,
+            slow_ms: slowMs,
           })
         }
       }
@@ -441,7 +466,7 @@ function EditModal({
             />
           </div>
 
-          {syn ? (
+          {syn && (
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-base-400 ml-1">사이트 점검 주기 (분)</label>
               <input
@@ -457,6 +482,22 @@ function EditModal({
                 }}
               />
               <p className="text-xs text-base-500 ml-1">권장: 5분 (1분 = 잦은 알림, 30분 = 장애 감지 늦음)</p>
+            </div>
+          )}
+
+          {syn ? (
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-base-400 ml-1">느림 기준 (ms)</label>
+              <input
+                type="number"
+                min={100}
+                inputMode="numeric"
+                className="w-full bg-base-800 border border-base-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition tabular-nums"
+                value={slowStr}
+                onChange={e => setSlowStr(e.target.value)}
+                onBlur={() => setSlowStr(String(parseSlowMs(slowStr)))}
+              />
+              <p className="text-xs text-base-500 ml-1">이 사이트의 응답이 이 시간보다 오래 걸리면 '느림'(주의) · 기본 {DEFAULT_SLOW_MS}ms</p>
             </div>
           ) : (
             <p className="text-xs text-base-500 italic">사이트 점검 미등록: 카드의 '점검 추가' 버튼으로 등록</p>
@@ -513,6 +554,7 @@ function WebsiteCard({
   const synAlive = syn?.latest?.success
   const synUptime = syn?.stats.uptime_pct ?? null
   const synLatency = syn?.latest?.response_time_ms ?? null
+  const synSlow = syn ? isSlow(syn.monitor, syn.latest) : false
 
   const cardBorder = ssl?.status === 'expired' || ssl?.status === 'critical' || synAlive === false
     ? "border-rose-500/30 ring-1 ring-rose-500/20"
@@ -659,7 +701,10 @@ function WebsiteCard({
             </div>
             <div className="flex items-center justify-between">
               <span className="text-base-500">응답</span>
-              <span className="font-bold text-base-300 tabular-nums">{synLatency !== null ? `${synLatency}ms` : '—'}</span>
+              <span
+                className={cn("font-bold tabular-nums", synSlow ? "text-amber-400" : "text-base-300")}
+                title={syn ? `느림 기준 ${slowMsOf(syn.monitor)}ms` : undefined}
+              >{synLatency !== null ? `${synLatency}ms` : '—'}{synSlow ? ' 느림' : ''}</span>
             </div>
           </div>
         </div>
