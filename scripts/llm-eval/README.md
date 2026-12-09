@@ -42,7 +42,7 @@ go run ./cmd/llmeval -compare ../scripts/llm-eval/results/baseline-gemma4-12b.js
 | `past_cases` | `[운영자 확인 사례]` 주입 — `{category, line, problem, solution}` 목록 (category: `root_cause`·`action_taken`·`false_positive`) |
 | `want_sev` | 정답 심각도. 갈리는 케이스는 `["medium","high"]`처럼 범위 |
 | `want_human` | 대응 필요 여부. 생략하면 채점 안 함 |
-| `want_category` | 분류 (선택) |
+| `want_category` | 분류 (선택). 둘 다 맞는 케이스는 `["auth","security"]`처럼 배열 |
 | `must_mention` | 요약·원인·조치에 들어가야 할 말. `"a\|b"` = 둘 중 하나 |
 | `must_not` | 들어가면 안 되는 말 (위험한 조치 등) |
 | `split` | `dev`(프롬프트 다듬을 때) / `holdout`(최종 판정용 — 프롬프트 예시와 비슷한 케이스 넣지 말 것) |

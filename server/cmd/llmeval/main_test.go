@@ -14,6 +14,9 @@ func TestSevSetAndMention(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"want_sev":["medium","high"]}`), &c); err != nil || !c.WantSev.has("medium") || c.WantSev.has("low") {
 		t.Fatalf("배열 want_sev: %v %v", c.WantSev, err)
 	}
+	if err := json.Unmarshal([]byte(`{"want_category":["auth","security"]}`), &c); err != nil || !c.WantCategory.has("auth") || !c.WantCategory.has("security") || c.WantCategory.has("db") {
+		t.Fatalf("배열 want_category: %v %v", c.WantCategory, err)
+	}
 	if !containsAny("nas 백업 서버 확인", "192.168.0.50|NAS") || containsAny("디스크 정리", "NAS|백업") {
 		t.Fatal("containsAny는 대소문자 무시 + | 중 하나 포함이어야 함")
 	}

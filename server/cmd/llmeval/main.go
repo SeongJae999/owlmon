@@ -62,9 +62,9 @@ type evalCase struct {
 	HistN        int                   `json:"hist_n"`
 	PastCases    []loginsight.PastCase `json:"past_cases"` // 운영자 확인 사례 주입
 	WantSev      sevSet                `json:"want_sev"`
-	WantHuman    *bool                 `json:"want_human"` // 생략하면 채점 안 함 (대응 필요 여부도 갈리는 케이스)
-	WantCategory string                `json:"want_category"`
-	MustMention  []string              `json:"must_mention"` // 항목마다 "a|b" 중 하나라도 요약·원인·조치에 있어야 함
+	WantHuman    *bool                 `json:"want_human"`    // 생략하면 채점 안 함 (대응 필요 여부도 갈리는 케이스)
+	WantCategory sevSet                `json:"want_category"` // 문자열 또는 배열 (로그인 실패처럼 auth·security 둘 다 맞는 케이스)
+	MustMention  []string              `json:"must_mention"`  // 항목마다 "a|b" 중 하나라도 요약·원인·조치에 있어야 함
 	MustNot      []string              `json:"must_not"`
 	file         string
 }
@@ -166,7 +166,7 @@ func main() {
 
 	for _, c := range cases {
 		cr := caseResult{ID: c.ID, File: c.file, Tags: c.Tags, Split: c.Split, Label: c.Label, Consistent: true,
-			HasCat: c.WantCategory != "", HasMention: len(c.MustMention) > 0}
+			HasCat: len(c.WantCategory) > 0, HasMention: len(c.MustMention) > 0}
 		sys, msg := buildUserMsg(c)
 		passed := 0
 		for i := 0; i < *repeat; i++ {
@@ -267,7 +267,7 @@ func score(r *runResult, c evalCase) {
 	r.Missing, r.Violations = nil, nil
 	r.SevOK = c.WantSev.has(r.Severity)
 	r.HumanOK = c.WantHuman == nil || r.NeedsHuman == *c.WantHuman
-	r.CatOK = c.WantCategory == "" || c.WantCategory == r.Category
+	r.CatOK = len(c.WantCategory) == 0 || c.WantCategory.has(r.Category)
 	text := strings.ToLower(r.Summary + " " + r.RootCause + " " + r.Action)
 	for _, m := range c.MustMention {
 		if !containsAny(text, m) {
@@ -295,7 +295,7 @@ func rescoreReport(path, set string) {
 			continue // 정답지에서 빠진 케이스는 결과에서도 제외
 		}
 		cr.Tags, cr.Split, cr.Label = c.Tags, c.Split, c.Label
-		cr.HasCat, cr.HasMention = c.WantCategory != "", len(c.MustMention) > 0
+		cr.HasCat, cr.HasMention = len(c.WantCategory) > 0, len(c.MustMention) > 0
 		passed := 0
 		for i := range cr.Runs {
 			if r := &cr.Runs[i]; r.Err == "" || r.Severity != "" {
