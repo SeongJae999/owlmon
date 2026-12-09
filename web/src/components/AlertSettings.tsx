@@ -87,8 +87,8 @@ export default function AlertSettings({ onSave }: Props) {
       {/* 관리 화면은 메뉴에 없음 — 설정 첫 줄에서 모두 들어감. 조회 계정도 알림 기록 화면 링크로 여기 올 수 있으니 관리자에게만 */}
       {me?.role === 'admin' && <nav aria-label="관리 화면" className="flex flex-wrap gap-2">
         {[
+          { to: '/agents', label: '서버 추가' },
           { to: '/assets', label: '장비 목록' },
-          { to: '/groups', label: '그룹 관리' },
           { to: '/topology', label: '구성도 편집 · 엑셀로 장비 한 번에 등록' },
           { to: '/rules', label: '로그 감지 규칙' },
           ...(me?.multi_user ? [{ to: '/users', label: '사용자 관리' }] : []),

@@ -13,15 +13,8 @@ import {
   Bell,
   Sun,
   Moon,
-  MonitorPlay,
   ArrowUpRight,
-  Boxes,
-  Network,
-  Globe,
-  Database,
-  Rows3,
   ChevronDown,
-  ServerCog,
 } from 'lucide-react'
 import { cn } from '../utils/cn'
 import ChatWidget from '../components/ChatWidget'
@@ -35,22 +28,12 @@ const NAV_SECTIONS: { adminOnly?: boolean; items: NavItem[] }[] = [
   { items: [
     // 타고 들어간 화면에서도 지금 상태가 켜져 있어야 한 번에 돌아옴
     { id: 'overview', path: '/', icon: LayoutGrid, label: '지금 상태', match: ['/detail', '/trends', '/history'] },
-    // 사이드바 밖 전체 화면으로 나가므로 표시 — 갑자기 메뉴가 사라져 당황하지 않게
-    { id: 'wall', path: '/wall', icon: MonitorPlay, label: '상황판', leaves: true },
-    // 장비 종류별 화면은 EMS의 기본 — 메뉴 한 칸에 펼쳐 넣어 폭은 아끼고 한 번에 고를 수 있게 (서버는 지금 상태의 장비 표)
-    { id: 'devices', path: '', icon: Boxes, label: '장비', children: [
-      { id: 'snmp', path: '/snmp', icon: Network, label: '네트워크 장비' },
-      { id: 'website', path: '/website', icon: Globe, label: '웹사이트' },
-      { id: 'dpm', path: '/dpm', icon: Database, label: '데이터베이스' },
-      { id: 'racks', path: '/racks', icon: Rows3, label: '랙 실장도' },
-      // 서버는 지금 상태의 장비 표에 있으므로, 새 서버를 붙이는 입구를 장비 메뉴 끝에 둠 (키 발급이라 관리자만)
-      { id: 'agents', path: '/agents', icon: ServerCog, label: '서버 추가', adminOnly: true },
-    ] },
+    // 상황판·장비 메뉴는 당분간 숨김 — 화면과 경로는 그대로라 지금 상태의 카드·링크로는 들어감
     { id: 'logs', path: '/logs', icon: FileText, label: '로그', match: ['/insights'] },
     { id: 'report', path: '/report', icon: FileBarChart, label: '월간 보고서', short: '보고서' },
   ] },
   { adminOnly: true, items: [
-    { id: 'settings', path: '/settings', icon: Settings, label: '설정', match: ['/rules', '/rules/stats', '/assets', '/groups', '/topology', '/users', '/audit'] },
+    { id: 'settings', path: '/settings', icon: Settings, label: '설정', match: ['/rules', '/rules/stats', '/assets', '/topology', '/users', '/audit', '/agents'] },
   ] },
 ]
 
@@ -211,6 +194,7 @@ export default function DashboardLayout() {
 
           <div className="flex items-center gap-3 shrink-0">
             <div className="flex items-center gap-1 p-1 bg-base-800 rounded-lg border border-base-700">
+              <ChatWidget />
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -279,7 +263,6 @@ export default function DashboardLayout() {
             </div>
           </footer>
         </main>
-      <ChatWidget />
       {passwordOpen && <PasswordModal onClose={() => setPasswordOpen(false)} />}
       {forbidden && (
         <div role="alert" className="fixed z-[70] top-28 lg:top-20 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl border border-amber-500/40 bg-base-900 text-amber-300 text-sm shadow-xl">

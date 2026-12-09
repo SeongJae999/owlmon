@@ -51,7 +51,7 @@ export default function DeviceSearch({ tiles }: { tiles: Tile[] }) {
   // 숨겨져 있던 입력칸은 펼쳐진 뒤에야 포커스를 받음
   useEffect(() => { if (expanded) input.current?.focus() }, [expanded])
 
-  // 지금 상태 화면의 장비 표 검색으로 — 종류·그룹 거름은 풀어 전체에서 찾게
+  // 지금 상태 화면의 장비 표 검색으로 — 종류 거름은 풀어 전체에서 찾게
   const showAll = () => {
     navigate(`/?q=${encodeURIComponent(q.trim())}#hosts`)
     setQ('')

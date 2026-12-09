@@ -46,9 +46,8 @@ export default function ProblemsMenu({ fleet, canAck }: { fleet: ReturnType<type
         ref={button} type="button" aria-expanded={isOpen} aria-controls="problems-menu"
         aria-label={fleet.pending ? '처리할 문제 불러오는 중' : unknown && !n ? '처리할 문제 확인 불가' : `처리할 문제 ${n}건${crit ? `, 위험 ${fleet.crit}건` : ''}`}
         onClick={e => {
-          // 지금 상태 화면엔 같은 목록이 이미 있음 — 같은 내용을 겹쳐 펼치지 않고 그 목록으로 내림.
-          // 그룹을 골랐으면 그 목록은 그룹 것뿐이라 버튼 숫자(전체)와 다름 — 그땐 전체 목록을 펼침
-          const onPage = location.pathname === '/' && !new URLSearchParams(location.search).get('g') && document.getElementById('problems')
+          // 지금 상태 화면엔 같은 목록이 이미 있음 — 같은 내용을 겹쳐 펼치지 않고 그 목록으로 내림
+          const onPage = location.pathname === '/' && document.getElementById('problems')
           if (onPage) { onPage.scrollIntoView({ block: 'start' }); onPage.querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true }); return }
           const r = e.currentTarget.getBoundingClientRect()
           setState(isOpen ? null : { left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: r.bottom, key: location.key })

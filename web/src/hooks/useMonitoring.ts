@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { fetchHosts, fetchOnlineHosts, fetchAllHostMetrics, fetchMetrics, fetchServiceChecks } from '../api/prometheus'
 import { getAlertStatus, getMaintenanceHosts, getAlertAcks } from '../api/alert'
-import { fetchUptime, fetchHostFreshness } from '../api/asset'
+import { fetchHostFreshness } from '../api/asset'
 import { getAnomalyData } from '../api/anomaly'
 
 // 장비 상태 화면 재조회 주기 — 수집 주기(15초)와 맞춤. 서버가 상태 조회를 캐시해 열린 화면 수와 무관하게 부하가 일정함
@@ -90,14 +90,6 @@ export const useHostFreshness = () => {
     queryFn: fetchHostFreshness,
     refetchInterval: REFRESH_MS,
     refetchIntervalInBackground: true,
-  })
-}
-
-export const useUptimes = () => {
-  return useQuery({
-    queryKey: ['uptimes'],
-    queryFn: fetchUptime,
-    refetchInterval: 60000,
   })
 }
 

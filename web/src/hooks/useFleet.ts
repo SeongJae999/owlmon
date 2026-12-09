@@ -21,7 +21,7 @@ export interface Tile {
   kind: Kind
   name: string
   sub?: string
-  ip?: string // IP 대역 자동 그룹용 — 서버는 에이전트가 보낸 관리 IP
+  ip?: string // 서버는 에이전트가 보낸 관리 IP
   state: State
   detail: string // 전체 문장 — 장비 표·구성도·랙 툴팁, 처리할 문제의 마우스 툴팁
   // 처리할 문제 목록용 — 한 줄로 자를 앞부분과, 잘리면 안 되는 덧붙임(외 N건·디스크 예측). 없으면 detail을 그대로 씀
@@ -62,15 +62,15 @@ export const lagOf = (t: Tile, now: number) =>
   t.sampledAt == null || t.down || t.state === 'maint' || t.state === 'wait' ? null : Math.max(0, now - t.sampledAt)
 export const isLagging = (t: Tile, now: number) => { const l = lagOf(t, now); return l != null && l > (t.expectMs ?? Infinity) }
 
-// 실제 데이터 나이 — 화면을 받아 온 시각이 아니라 장비에서 수집된 시각 기준. 그룹으로 거른 목록에도 쓰도록 타일 목록을 받음.
-// 가장 오래된 값은 수집 주기가 짧은 서버·네트워크 장비만 (웹사이트·DB는 주기가 분 단위라 섞으면 늘 느려 보임)
+// 실제 데이터 나이 — 화면을 받아 온 시각이 아니라 장비에서 수집된 시각 기준.
+// 가장 오래된 값은 15초 주기인 서버만 — 장비(SNMP 60초)·웹사이트·DB를 섞으면 정상이어도 늘 늦어 보임. 그쪽 지연은 종류 카드에서 셈
 export function dataAge(tiles: Tile[], now: number) {
   let oldestMs: number | null = null
   let lagging = 0
   for (const x of tiles) {
     const l = lagOf(x, now)
     if (l == null) continue
-    if ((x.kind === '서버' || x.kind === '네트워크 장비') && (oldestMs == null || l > oldestMs)) oldestMs = l
+    if (x.kind === '서버' && (oldestMs == null || l > oldestMs)) oldestMs = l
     if (l > (x.expectMs ?? Infinity)) lagging++
   }
   return { oldestMs, lagging }
@@ -147,7 +147,7 @@ export function useFleet() {
     { name: '서버 목록', kind: '서버', q: qHosts }, { name: '서버 상태', kind: '서버', q: qStatus },
     { name: '서버 지표', kind: '서버', q: qMetrics }, { name: '알림', kind: '서버', q: qAlerts },
     { name: '점검 목록', kind: '서버', q: qMaint },
-    // 서버 IP가 여기서 옴 — 못 받으면 IP 대역으로 묶인 서버가 그룹에서 조용히 빠지므로 실패·대기를 드러냄
+    // 서버 IP·수집 시각이 여기서 옴 — 못 받으면 실패·대기를 드러냄
     { name: '서버 수집 시각', kind: '서버', q: qFresh },
     { name: '네트워크 장비', kind: '네트워크 장비', q: qSnmp }, { name: '웹사이트', kind: '웹사이트', q: qSynth },
     { name: '보안 인증서', kind: '웹사이트', q: qSsl }, { name: '데이터베이스', kind: '데이터베이스', q: qDpm },

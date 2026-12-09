@@ -119,7 +119,7 @@ export default function HostDetailPage() {
       {/* Top Navigation & Status */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-base-800 pb-6">
         <div className="flex items-center gap-4 min-w-0">
-          {/* 뒤로 가기 — 들어온 목록의 그룹·검색·페이지가 그대로. 주소로 바로 열었으면 지금 상태로 */}
+          {/* 뒤로 가기 — 들어온 목록의 종류·검색·페이지가 그대로. 주소로 바로 열었으면 지금 상태로 */}
           <button type="button" onClick={() => (inApp ? navigate(-1) : navigate('/'))} aria-label="목록으로" title="목록으로"
             className="p-2 bg-base-900 hover:bg-base-800 rounded-lg border border-base-800 transition-colors text-base-400 shrink-0">
             <ChevronLeft size={18} />

@@ -71,7 +71,7 @@ export default function SupportPage() {
 
             <SubSection title="에이전트 설치 (Linux · Windows)">
               <ol className="list-decimal list-inside text-sm text-base-300 space-y-1.5 ml-1">
-                <li>관리자 계정으로 위쪽 메뉴 <Link to="/agents" className="text-brand-400 hover:underline">[장비] → [서버 추가]</Link>를 엽니다</li>
+                <li>관리자 계정으로 위쪽 메뉴 <Link to="/agents" className="text-brand-400 hover:underline">[설정] → [서버 추가]</Link>를 엽니다</li>
                 <li>서버 이름을 넣으면 그 서버 전용 설치 명령 한 줄이 나옵니다 (24시간 안에 한 번만 쓸 수 있음)</li>
                 <li>설치할 서버에서 명령을 붙여 넣습니다 — Linux는 sudo, Windows는 관리자 PowerShell</li>
               </ol>

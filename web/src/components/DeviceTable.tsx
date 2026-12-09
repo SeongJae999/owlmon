@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { AlertTriangle, Monitor, Search, Wrench } from 'lucide-react'
 import { KINDS, LABEL, DOT, type Kind, type Tile } from '../hooks/useFleet'
-import { lasting } from '../utils/time'
 import { cn } from '../utils/cn'
 import Pager from './Pager'
 import { paged } from '../utils/paged'
@@ -12,11 +11,8 @@ interface Props {
   filter: Kind | null
   kindFailed: (g: Kind) => boolean
   kindPending: (g: Kind) => boolean
-  uptimes: Record<string, number>
-  now: Date
   canMaint: boolean
   onToggleMaintenance: (host: string, enabled: boolean) => void
-  inGroup?: boolean // 그룹을 골라 비었으면 장비가 없는 게 아니라 그룹이 빈 것
 }
 
 
@@ -42,9 +38,9 @@ function Meter({ label, value, warn, crit }: { label: string; value: number | nu
   )
 }
 
-export default function DeviceTable({ tiles, filter, kindFailed, kindPending, uptimes, now, canMaint, onToggleMaintenance, inGroup }: Props) {
+export default function DeviceTable({ tiles, filter, kindFailed, kindPending, canMaint, onToggleMaintenance }: Props) {
   const navigate = useNavigate()
-  // 검색어·페이지를 주소에 둠 — 장비 상세에 들어갔다 뒤로 오면 보던 자리 그대로. 종류·그룹을 바꾸면 페이지는 그쪽에서 지움.
+  // 검색어·페이지를 주소에 둠 — 장비 상세에 들어갔다 뒤로 오면 보던 자리 그대로. 종류를 바꾸면 페이지는 그쪽에서 지움.
   // 입력칸은 자체 상태 — 주소 변경은 전환(transition)으로 늦게 반영돼 주소에 묶으면 입력한 글자가 사라짐. 바깥 이동 땐 상위에서 다시 마운트해 주소를 다시 읽음
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState(() => params.get('q') ?? '')
@@ -76,9 +72,6 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, up
       <p className="text-xs text-base-500">{hint}</p>
     </div>
   )
-  if (rows.length === 0 && inGroup && !anyFailed) {
-    return empty(filter ? `이 그룹에 ${filter}가 없습니다` : '이 그룹에 속한 장비가 없습니다', '설정 › 그룹 관리에서 장비를 그룹에 지정하세요')
-  }
   if (rows.length === 0 && filter) {
     return kindFailed(filter) ? empty(`${filter} 목록을 불러오지 못했습니다`, '서버 또는 수집기 연결을 확인하세요. 30초마다 다시 시도합니다', true)
       : kindPending(filter) ? empty(`${filter} 상태를 확인하는 중…`, '첫 응답을 기다리고 있습니다')
@@ -122,11 +115,10 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, up
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-base-800 text-left text-xs text-base-500">
-            <th className="px-4 py-2 font-medium w-32">상태</th>
+            <th className="px-4 py-2 font-medium w-10"><span className="sr-only">상태</span></th>
             <th className="px-3 py-2 font-medium">이름</th>
             <th className="px-3 py-2 font-medium w-40">종류</th>
             <th className="px-3 py-2 font-medium">지표</th>
-            <th className="px-3 py-2 font-medium w-28">지속</th>
             <th className="px-3 py-2 font-medium w-14"><span className="sr-only">점검</span></th>
           </tr>
         </thead>
@@ -139,21 +131,20 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, up
             const label = x.down && x.state !== 'maint' ? (x.causedBy ? '상위 영향' : '연결 끊김')
               : unknown ? '확인 불가' : bad && x.acked ? `${LABEL[x.state]} · 확인함` : LABEL[x.state]
             const server = x.kind === '서버'
-            const uptime = server ? uptimes[x.name] : undefined
             return (
               <tr key={x.key} onClick={() => navigate(x.to)} className="h-11 cursor-pointer hover:bg-base-800/40">
                 <td className="px-4 whitespace-nowrap">
-                  <span className={cn('mr-2 inline-block h-2 w-2 rounded-full align-middle',
+                  {/* 상태는 점 색으로만 — 글자는 마우스를 올리면·화면 읽기 프로그램에만 */}
+                  <span title={label} className={cn('inline-block h-2.5 w-2.5 rounded-full align-middle',
                     unknown || (bad && x.acked) || x.causedBy ? 'bg-base-500' : DOT[x.state])} />
-                  <span className={problem ? 'font-semibold text-base-100' : 'text-base-400'}>{label}</span>
+                  <span className="sr-only">{label}</span>
                 </td>
                 <td className="px-3 max-w-0 w-[28%]">
                   <Link to={x.to} onClick={e => e.stopPropagation()} className={cn('block truncate hover:underline', problem ? 'font-semibold text-base-50' : 'text-base-200')}>
                     {x.name}
-                    {x.purpose && <span className="ml-2 font-normal text-base-500">{x.purpose}</span>}
                   </Link>
                 </td>
-                {/* 종류는 잘리지 않게 최소 폭을 두고 IP 같은 부가 정보만 줄임 — 그룹 트리로 표 폭이 줄어도 '서…'로 보이지 않게 */}
+                {/* 종류는 잘리지 않게 최소 폭을 두고 IP 같은 부가 정보만 줄임 — 좁은 화면에서도 '서…'로 보이지 않게 */}
                 <td className="px-3 text-base-400 min-w-[7.5rem]" title={x.sub}>
                   <span className="block max-w-[10rem] truncate">
                     <span className="whitespace-nowrap">{x.kind}</span>{x.sub && <span className="ml-1.5 text-xs text-base-500">{x.sub}</span>}
@@ -163,13 +154,11 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, up
                   {server && x.bars && !x.down ? (
                     <span className="inline-flex items-center gap-3">
                       {x.bars.map(b => <Meter key={b.label} label={b.label} value={b.value} warn={b.warn} crit={b.crit} />)}
-                      {uptime !== undefined && <span className="text-xs text-base-500 tabular-nums">가동 {uptime.toFixed(1)}%</span>}
                     </span>
                   ) : (
                     <span className={problem ? 'text-base-100' : 'text-base-400'}>{x.detail}</span>
                   )}
                 </td>
-                <td className="px-3 whitespace-nowrap text-base-400 tabular-nums">{x.since && bad ? lasting(x.since, now) : ''}</td>
                 <td className="px-3 text-right">
                   {server && canMaint && (
                     <button

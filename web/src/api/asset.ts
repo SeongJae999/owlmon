@@ -43,11 +43,3 @@ export async function fetchHostFreshness(): Promise<Record<string, { age_sec: nu
   return res.data ?? {}
 }
 
-export async function fetchUptime(): Promise<Record<string, number>> {
-  try {
-    const res = await axios.get<Record<string, number>>('/api/uptime')
-    return res.data
-  } catch {
-    return {}
-  }
-}

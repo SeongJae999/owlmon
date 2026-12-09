@@ -7,8 +7,6 @@ import { alertTitle, getAlertHistory } from '../api/alert'
 import { cn } from '../utils/cn'
 import { useFleet, type Tile } from '../hooks/useFleet'
 import DataAge from '../components/DataAge'
-import { useGroupScope } from '../hooks/useGroupScope'
-import { UNGROUPED } from '../api/groups'
 import TopologyMap from '../components/TopologyMap'
 import StatusCounts from '../components/StatusCounts'
 import { ago } from '../utils/time'
@@ -30,7 +28,7 @@ function Clock({ tiles }: { tiles: Tile[] }) {
       <div className="text-xl font-bold leading-none">{now.toTimeString().slice(0, 8)}</div>
       <div className="mt-1 flex items-center justify-end gap-2 text-xs text-base-500">
         {now.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}
-        <DataAge tiles={tiles} now={now.getTime()} className="text-base-500" />
+        <DataAge tiles={tiles} className="text-base-500" />
       </div>
     </div>
   )
@@ -65,28 +63,11 @@ export default function WallPage() {
   })
   const fleet = useFleet()
   const { impactOf, rowAckKeys, topoLookup, failed, kindFailed, oldestUpdate, stale: staleAt, pending, kindPending, layoutFailed, layout, kindStale } = fleet
-  // 그룹(?g=)을 고르면 지점·층 전용 상황판 — 숫자·문제·구성도를 그 그룹으로
-  const scope = useGroupScope(fleet.tiles, fleet.open, fleet.topoLookup)
-  const { tiles, open, handling, crit, warn } = scope
-  // 구성도는 그룹 장비와 그 위쪽 연결 장비만 — 끊긴 원인 장비가 그룹 밖(코어 스위치 등)이어도 선이 이어져 보이게
-  const topology = useMemo(() => {
-    if (!scope.selected) return fleet.topology
-    const parentOf = new Map(fleet.topology.devices.map(d => [d.name, d.parent]))
-    const keep = new Set<string>()
-    for (const t of scope.tiles) {
-      for (let n: string | undefined = t.name, hops = 0; n && !keep.has(n) && hops < 50; n = parentOf.get(n), hops++) keep.add(n)
-    }
-    const devices = fleet.topology.devices.filter(d => keep.has(d.name))
-    const zones = fleet.topology.zones.filter(z => devices.some(d => d.zone === z))
-    return { ...fleet.topology, zones, devices }
-  }, [fleet.topology, scope.selected, scope.tiles])
-  // 그룹을 고르면 그 그룹 장비 알림만. 감시 시스템 자체 알림(host owlmon)은 모든 상황판에
-  const otherAlerts = useMemo(() => {
-    const names = scope.selected ? new Set(tiles.map(t => t.name)) : null
+  const { tiles, open, handling, crit, warn, topology } = fleet
+  const otherAlerts = useMemo(() =>
     // 복구 통보는 빨간 점으로 보이면 새 장애로 읽힘
-    return history.filter(r => r.severity !== 'info' && !r.subject.startsWith('[복구]') && !isTileAlert(r.category, r.severity)
-      && (!names || r.host === 'owlmon' || names.has(r.host))).slice(0, 5)
-  }, [history, tiles, scope.selected])
+    history.filter(r => r.severity !== 'info' && !r.subject.startsWith('[복구]') && !isTileAlert(r.category, r.severity)).slice(0, 5),
+  [history])
   // 멈춘 화면을 실시간 상태로 믿지 않게: 조회 실패나 오래된 데이터는 머리글에 크게 표시
   const stale = staleAt(now)
 
@@ -141,30 +122,14 @@ export default function WallPage() {
     // 벽 모니터(넓은 화면)에선 한 화면 고정, 좁은 화면에선 문제 목록을 구성도 아래로 내리고 페이지 스크롤
     <div className="min-h-dvh xl:h-dvh xl:overflow-hidden bg-base-950 text-base-100 flex flex-col gap-3 p-3">
       <header className={cn(PANEL, 'flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2')}>
-        {/* 지점마다 벽 모니터를 두면 어느 그룹 숫자인지가 먼저 보여야 함 — 그룹 이름을 제목으로 크게 */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="min-w-0">
             <div className="text-xs text-base-500"><span className="font-bold text-brand-300">OWLmon</span> 상황판</div>
-            <h1 className="truncate text-2xl font-bold leading-tight text-base-50">{scope.label}</h1>
+            <h1 className="truncate text-2xl font-bold leading-tight text-base-50">전체</h1>
           </div>
-          {/* 전체 화면(벽 모니터)에선 고를 일이 없음 — 설정할 때만 */}
-          {scope.idx.byId.size > 0 && !full && (
-            <select aria-label="그룹" value={scope.selected} onChange={e => scope.select(e.target.value)}
-              className="h-8 max-w-[16rem] rounded-lg border border-base-700 bg-base-800 px-2 text-sm text-base-100">
-              <option value="">전체</option>
-              {scope.options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-              <option value={UNGROUPED}>미지정</option>
-            </select>
-          )}
         </div>
         <StatusCounts crit={crit} warn={warn} handling={handling} loading={pending} unknown={stale} className="shrink-0 text-xl" />
         <div className="min-w-0 flex-1">
-          {scope.unresolved && (
-            <p role="status" className="truncate text-sm font-semibold text-base-200">
-              <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-amber-400 align-middle" />
-              {scope.unresolved === 'loading' ? '그룹 정보를 불러오는 중 — 잠시 전체를 표시합니다' : '그룹 정보를 불러오지 못했거나 없는 그룹 — 전체를 표시 중'}
-            </p>
-          )}
           {stale && (
             <p role="alert" className="truncate text-base font-semibold text-base-100" title={failed.join(', ')}>
               <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse align-middle" />

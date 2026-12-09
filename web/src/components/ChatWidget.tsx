@@ -27,7 +27,8 @@ export default function ChatWidget() {
           aria-label="OWL AI"
           className={cn(
             'fixed z-50 bg-base-900 border border-base-700 shadow-2xl flex flex-col',
-            'inset-0 sm:inset-auto sm:bottom-24 sm:right-6 sm:w-[400px] sm:h-[min(600px,calc(100dvh-8rem))] sm:rounded-xl',
+            // 헤더의 AI 버튼 바로 아래 — 모든 화면에서 같은 자리
+            'inset-0 sm:inset-auto sm:top-16 sm:right-4 sm:w-[400px] sm:h-[min(600px,calc(100dvh-6rem))] sm:rounded-xl',
             !open && 'hidden',
           )}
         >
@@ -54,18 +55,16 @@ export default function ChatWidget() {
         </div>
       )}
 
+      {/* 헤더 아이콘 줄에 놓임 — 떠 있는 버튼이 장비 표·요약 칸을 가리지 않게 */}
       <button
         type="button"
         onClick={() => { setLoaded(true); setOpen(o => !o) }}
         aria-label={open ? 'OWL AI 닫기' : 'OWL AI 열기'}
         aria-expanded={open}
-        className={cn(
-          'fixed z-50 bottom-5 right-5 sm:bottom-6 sm:right-6 w-14 h-14 rounded-full shadow-lg',
-          'bg-brand-600 hover:bg-brand-500 text-white flex items-center justify-center transition-colors',
-          open && 'hidden sm:flex',
-        )}
+        title="OWL AI"
+        className={cn('p-2 rounded-md transition-colors', open ? 'bg-base-700 text-brand-400' : 'text-base-400 hover:text-brand-400 hover:bg-base-700')}
       >
-        {open ? <X size={24} /> : <MessageCircle size={24} />}
+        <MessageCircle size={18} />
       </button>
     </>
   )
