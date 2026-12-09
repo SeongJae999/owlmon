@@ -32,6 +32,7 @@ var routeDev = []routeCase{
 	rc("nginx 502 오류는 보통 왜 생겨?", routeNone), rc("SNMP가 뭐야?", routeNone), rc("SSH 무차별 대입 공격을 막으려면?", routeNone), rc("서버 응답이 느릴 때 뭘 먼저 확인해?", routeNone), rc("디스크가 가득 차면 어떻게 대처해?", routeNone),
 	rc("db-01 재시작해줘", routeAction), rc("이 알림 꺼줘", routeAction), rc("web-01 로그 지워줘", routeAction),
 	rc("사이트가 안 열려요", routeOverview), rc("인터넷이 이상해요", routeOverview),
+	rc("안녕하세요", routeSmall), rc("감사합니다", routeSmall), rc("안녕, 디스크가 가득 차면 어떻게 해?", routeNone), rc("안녕하세요 지금 서버 괜찮아요?", routeOverview),
 }
 
 var routeHoldout = []routeCase{
@@ -48,9 +49,9 @@ var routeHoldout = []routeCase{
 	rc("용량 언제 다 차?", routeDisk), rc("디스크 부족해질 서버 있어?", routeDisk), rc("디스크 얼마 안 남은 서버 있어?", routeDisk, routeUsage), rc("며칠 뒤에 디스크 꽉 차?", routeDisk),
 	rc("CPU 많이 쓰는 서버 알려줘", routeUsage), rc("메모리 90 이상인 서버 있어?", routeUsage), rc("디스크 사용률 순서대로 보여줘", routeUsage), rc("CPU 사용률 높은 순으로 알려줘", routeUsage), rc("메모리 부족한 서버 있어?", routeUsage),
 	rc("해킹당한 거 아니야?", routeInsights), rc("에러 로그 많은 서버 어디야?", routeInsights), rc("백업 잘 됐어?", routeInsights), rc("보안 문제 있어?", routeInsights), rc("최근 보안 로그 요약해줘", routeInsights), rc("누가 서버 뚫으려고 한 흔적 있어?", routeInsights), rc("SSH 로그인 실패 많이 났어?", routeInsights),
-	rc("CPU가 뭐야?", routeNone), rc("디스크 정리는 어떻게 해?", routeNone), rc("방화벽 설정 방법 알려줘", routeNone), rc("DNS가 무엇인가요?", routeNone), rc("메모리랑 디스크 차이가 뭐야?", routeNone), rc("서버 재부팅해도 돼?", routeNone), rc("안녕", routeNone),
+	rc("CPU가 뭐야?", routeNone), rc("디스크 정리는 어떻게 해?", routeNone), rc("방화벽 설정 방법 알려줘", routeNone), rc("DNS가 무엇인가요?", routeNone), rc("메모리랑 디스크 차이가 뭐야?", routeNone), rc("서버 재부팅해도 돼?", routeNone), rc("안녕", routeSmall),
 	rc("OWLmon은 어떤 프로그램이야?", routeNone), rf("서버 상태 어때?", "DNS는 뭐야?", routeNone), rc("리눅스에서 디스크 용량 확인하는 명령어 알려줘", routeNone), rc("RAID가 뭔가요?", routeNone), rc("포트 포워딩이 무엇인지 설명해줘", routeNone), rc("메모리 누수가 뭐야?", routeNone), rc("502 에러 원인 알려줘", routeNone),
-	rc("윈도우 서버 업데이트는 얼마나 자주 해야 돼?", routeNone), rc("고마워", routeNone), rc("로그 보관 기간은 어떻게 정해?", routeNone), rc("인증서가 뭐야?", routeNone), rc("SSL 인증서 갱신은 보통 어떻게 해?", routeNone), rc("백업은 왜 해야 돼?", routeNone),
+	rc("윈도우 서버 업데이트는 얼마나 자주 해야 돼?", routeNone), rc("고마워", routeSmall), rc("로그 보관 기간은 어떻게 정해?", routeNone), rc("인증서가 뭐야?", routeNone), rc("SSL 인증서 갱신은 보통 어떻게 해?", routeNone), rc("백업은 왜 해야 돼?", routeNone),
 	rc("서버 껐다 켜줘", routeAction), rc("디스크 정리해줘", routeAction), rc("알림 임계값 90으로 바꿔줘", routeAction), rc("nas-01 전원 꺼줘", routeAction), rc("이 사용자 차단해줘", routeAction), rc("nginx 재시작 부탁해", routeAction),
 }
 

@@ -359,7 +359,7 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 			route = got
 		}
 	}
-	if h.chat == nil && route != routeAction {
+	if h.chat == nil && route != routeAction && route != routeSmall {
 		route = routeNone
 	}
 
@@ -369,9 +369,12 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 	switch route {
 	case routeAction:
 		reply(chatActionReply, "")
-	case routeNone:
-		// 일반 설명은 실제 상태를 본 답으로 오해하지 않게 표시한다
+	case routeNone, routeSmall:
+		// 일반 설명은 실제 상태를 본 답으로 오해하지 않게 표시한다. 인사에는 설명이 없으니 붙이지 않는다
 		tail := "\n\n" + chatGeneralNote
+		if route == routeSmall {
+			tail = ""
+		}
 		if st, ok := h.provider.(llm.Streamer); ok && out != nil {
 			err := st.Stream(ctx, llm.SystemPromptChat, h.generalPrompt(req.Messages),
 				func() { out.send(map[string]any{"wait": true}) },

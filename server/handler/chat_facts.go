@@ -34,6 +34,7 @@ const (
 	routeInsights = "insights"
 	routeAction   = "action"
 	routeNone     = "none"
+	routeSmall    = "smalltalk" // 인사·감사 — AI가 답하되 "일반 설명" 표시는 붙이지 않는다
 
 	chatListLimit       = 8
 	chatActionReply     = "OWL AI는 조회와 설명만 할 수 있어 직접 실행하지 못합니다. 작업이 필요하면 설치 업체나 담당자에게 요청해 주세요."
@@ -44,7 +45,7 @@ const (
 
 var validRoutes = map[string]bool{
 	routeOverview: true, routeHost: true, routeUsage: true, routeDisk: true, routeSSL: true,
-	routeHistory: true, routeInsights: true, routeAction: true, routeNone: true,
+	routeHistory: true, routeInsights: true, routeAction: true, routeNone: true, routeSmall: true,
 }
 
 // 화면 버튼과 글자까지 같아야 한다 — AI가 멈춰도 이 답변은 나가도록 분류를 거치지 않는다

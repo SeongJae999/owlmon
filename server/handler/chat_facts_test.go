@@ -644,3 +644,11 @@ func TestChatStreamsGeneralAnswer(t *testing.T) {
 		t.Errorf("waited=%t done=%t text=%q", waited, done, text)
 	}
 }
+
+func TestSmalltalkAnsweredByAIWithoutNote(t *testing.T) {
+	general := &chatStub{reply: "안녕하세요! 무엇을 도와드릴까요?"}
+	h := chatHandler(t, general, &chatStub{reply: `{"route":"smalltalk"}`})
+	if _, reply := postChat(t, h, user("안녕")); reply != general.reply || len(general.user) != 1 {
+		t.Errorf("reply=%q general=%d", reply, len(general.user))
+	}
+}
