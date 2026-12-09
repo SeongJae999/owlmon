@@ -1,0 +1,78 @@
+# 시연 환경(oserver) 전용 덧씌움 — 운영 설치(install.sh)에는 쓰지 않음
+#
+#   시연 서버 띄우기 (가짜 데이터는 꺼진 채):
+#     docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+#   가짜 데이터 켜기 (profile demo 에서만 생김):
+#     docker compose -f docker-compose.yml -f docker-compose.demo.yml --profile demo up -d --build owlmon-demo
+#   끄기:   ... --profile demo stop owlmon-demo
+#   지우기: ... --profile demo run --rm owlmon-demo clean   (그 뒤 owlmon-server 재시작)
+#
+# 운영과 다른 점:
+#   - Prometheus: 관리 API 켜짐 (owlmon-demo clean 이 demo-* 시계열을 지울 때 씀). 127.0.0.1:9090 에만 열림
+#   - owlmon-demo 가 Prometheus 데이터 폴더(./data/prometheus)에 과거 며칠치 블록을 써 넣음 (promtool, Prometheus가 1분 안에 읽음)
+#   - owlmon-server: 호스트의 Ollama(127.0.0.1:11434)에 닿도록 host.docker.internal 을 호스트로 연결
+#     (Linux Docker는 이 이름을 기본으로 모름. Ollama가 docker 브리지에서 오는 요청을 받도록 OLLAMA_HOST 설정 필요 — result 문서 참고)
+
+services:
+  prometheus:
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-remote-write-receiver"
+      - "--web.enable-admin-api"   # owlmon-demo clean 이 demo-* 시계열을 지울 때만 씀
+
+  owlmon-server:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # 가짜 서버 13대 (demo-*) — 메트릭은 Collector에 직접(OTLP, nginx 안 거침), 로그·스펙은 서버별 키로 서버 API에
+  owlmon-demo:
+    profiles: ["demo"]
+    image: owlmon-demo:${OWLMON_VERSION:-latest}
+    build:
+      context: ./demo
+      dockerfile: Dockerfile
+      additional_contexts:
+        server: ./server   # 서버 db 패키지(에이전트 등록 스토어)를 같이 빌드
+    container_name: owlmon-demo
+    environment:
+      - OWLMON_DEMO_DSN=postgres://owlmon:${POSTGRES_PASSWORD}@postgres:5432/owlmon?sslmode=disable
+      - OWLMON_DEMO_OTLP=otel-collector:4317
+      - OWLMON_DEMO_SERVER=http://owlmon-server:8080
+      - OWLMON_DEMO_PROM=http://prometheus:9090
+      # Prometheus 기본 저장 위치는 작업 폴더(/prometheus) 아래 data/ (docker-compose.yml command가 --storage.tsdb.path를 안 줌)
+      - OWLMON_DEMO_PROM_DATA=/prometheus-data/data
+      - OWLMON_DEMO_DAYS=${OWLMON_DEMO_DAYS:-7}
+      # 데이터베이스 시연 카드: 서버가 접속할 곳(서버 컨테이너 입장)과 서버의 DPM 암호 키
+      - OWLMON_DEMO_DPM_DSN=postgres://owlmon:${POSTGRES_PASSWORD}@postgres:5432/owlmon?sslmode=disable
+      - OWLMON_DPM_KEY=${OWLMON_DPM_KEY:-}
+      - OWLMON_DEMO_DPM_KEY_FILE=/owlmon-server-data/.dpm.key
+    volumes:
+      - ./data/prometheus:/prometheus-data   # 과거 메트릭 블록을 넣을 곳 (Prometheus의 /prometheus 와 같은 폴더)
+      - ./data/owlmon-server:/owlmon-server-data:ro   # .dpm.key 읽기만
+    networks:
+      default:
+        # 가짜 웹사이트·SSL(18080/18443)·연결 안 되는 DB(5432) — 서버 컨테이너의 Go 리졸버는 .localhost 도 DNS에 묻으므로
+        # Docker 내부 DNS가 이 컨테이너를 돌려주게 별칭을 둔다 (바깥 DNS로 안 나감). 이름은 demo/sites.go·equipment.go 와 같게
+        aliases:
+          - demo-www.localhost
+          - demo-portal.localhost
+          - demo-shop.localhost
+          - demo-support.localhost
+          - demo-mail.localhost
+          - demo-booking.localhost
+          - demo-vpn.localhost
+          - demo-api.localhost
+          - demo-strict.localhost
+          - demo-lenient.localhost
+          - demo-gw-db.localhost
+    depends_on:
+      postgres:
+        condition: service_healthy
+      owlmon-server:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+      prometheus:
+        condition: service_started
+    restart: unless-stopped
