@@ -91,6 +91,7 @@ func (c *JournaldCollector) run(ctx context.Context) error {
 		if !ok {
 			continue
 		}
+		entry.Level = bruteWatch.level(entry.Line, entry.Level, time.Now())
 		// include_patterns 필터 — 매칭 안 되면 송신 X (DB 폭증 방지)
 		if len(c.includePatterns) > 0 && !matchesAny(entry.Line, c.includePatterns) && !reportable(entry.Level) {
 			continue

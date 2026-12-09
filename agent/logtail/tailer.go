@@ -197,7 +197,7 @@ func (t *Tailer) drainNewLines(reader *bufio.Reader, cfg config.TailConfig, pend
 			continue
 		}
 		line = decodeLine(line)
-		level := detectLevel(line)
+		level := bruteWatch.level(line, detectLevel(line), time.Now())
 		// 패턴 목록에 없는 표기(SEVERE·심각·JEUS 숫자 레벨 등)라도 WARN 이상은 분석 대상이라 통과
 		if len(cfg.IncludePatterns) > 0 && !matchesAny(line, cfg.IncludePatterns) && !reportable(level) {
 			continue
