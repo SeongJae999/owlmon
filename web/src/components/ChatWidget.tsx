@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { MessageCircle, X } from 'lucide-react'
 import { cn } from '../utils/cn'
+import ModelPicker from './ModelPicker'
 
 // 처음 열 때만 로드 — 안 쓰는 사용자에게 챗봇 코드를 내려보내지 않음
 const ChatPage = lazy(() => import('../pages/ChatPage'))
@@ -11,7 +12,8 @@ export default function ChatWidget() {
 
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    // 모델 목록·확인 창이 먼저 Escape를 처리했으면 채팅 창은 그대로 둔다
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && setOpen(false)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
@@ -30,9 +32,10 @@ export default function ChatWidget() {
           )}
         >
           <header className="flex items-center justify-between px-4 py-3 border-b border-base-800 shrink-0">
-            <div className="flex items-center gap-2">
-              <MessageCircle size={18} className="text-brand-400" />
-              <span className="text-sm font-semibold text-base-100">OWL AI</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <MessageCircle size={18} className="text-brand-400 shrink-0" />
+              <span className="text-sm font-semibold text-base-100 shrink-0">OWL AI</span>
+              {open && <ModelPicker />}
             </div>
             <button
               type="button"

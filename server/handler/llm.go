@@ -24,6 +24,7 @@ type LLMHandler struct {
 	chat         *ChatDeps
 	cache        *llm.Cache
 	historyStore *db.AlertHistoryStore
+	Settings     *db.SettingStore // nil이면 모델을 바꿔도 재시작하면 환경변수 값으로 돌아간다
 }
 
 func NewLLMHandler(provider llm.Provider, historyStore *db.AlertHistoryStore, chat *ChatDeps) *LLMHandler {
@@ -56,6 +57,64 @@ func (h *LLMHandler) Status(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
+}
+
+// Models GET /api/llm/models — 설치된 Ollama 모델 목록 + 현재 모델.
+func (h *LLMHandler) Models(w http.ResponseWriter, r *http.Request) {
+	op, ok := h.provider.(*llm.OllamaProvider)
+	if !ok {
+		http.Error(w, "모델 선택은 Ollama를 쓸 때만 지원합니다", http.StatusNotImplemented)
+		return
+	}
+	names, err := op.ListModels(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSONLLM(w, map[string]any{
+		"current": strings.TrimPrefix(op.Name(), "ollama:"),
+		"default": op.Model,
+		"models":  names,
+	})
+}
+
+// SetModel PUT /api/llm/model — 챗봇과 자동 로그 분석이 함께 쓸 모델을 바꾼다 (admin, 감사 로그는 미들웨어가 기록).
+// Body: {"model":"qwen4:35b-a3b"}
+func (h *LLMHandler) SetModel(w http.ResponseWriter, r *http.Request) {
+	op, ok := h.provider.(*llm.OllamaProvider)
+	if !ok {
+		http.Error(w, "모델 선택은 Ollama를 쓸 때만 지원합니다", http.StatusNotImplemented)
+		return
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model == "" {
+		http.Error(w, "잘못된 요청", http.StatusBadRequest)
+		return
+	}
+	names, err := op.ListModels(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	installed := false
+	for _, n := range names {
+		installed = installed || n.Name == req.Model
+	}
+	if !installed {
+		http.Error(w, "이 서버의 Ollama에 설치되지 않은 모델입니다", http.StatusBadRequest)
+		return
+	}
+	if h.Settings != nil {
+		if err := h.Settings.Set(r.Context(), llm.SettingKey, req.Model); err != nil {
+			http.Error(w, "모델 저장 실패", http.StatusInternalServerError)
+			return
+		}
+	}
+	llm.SetModel(req.Model)
+	h.cache.Clear() // 이전 모델이 만든 설명·요약을 다시 쓰지 않게
+	writeJSONLLM(w, map[string]any{"current": req.Model})
 }
 
 // ExplainLog POST /api/llm/explain — 로그 한 줄을 한국어로 설명.

@@ -97,6 +97,13 @@ func (c *Cache) Get(key string) (string, bool) {
 	return e.value, true
 }
 
+// Clear — 모델을 바꾸면 이전 모델이 만든 응답을 버린다.
+func (c *Cache) Clear() {
+	c.mu.Lock()
+	c.entries = make(map[string]cacheEntry)
+	c.mu.Unlock()
+}
+
 func (c *Cache) Set(key, value string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

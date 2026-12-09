@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,7 +30,82 @@ type OllamaProvider struct {
 // 챗봇·로그 분석이 같은 Ollama를 쓴다. 대기를 HTTP 타임아웃 밖에 둬서 앞선 요청을 기다리다 실패하지 않게 한다
 var ollamaSlot = make(chan struct{}, 1)
 
-func (p *OllamaProvider) Name() string { return "ollama:" + p.Model }
+// 화면에서 고른 모델 — 챗봇과 자동 로그 분석 인스턴스가 함께 따른다. 비어 있으면 환경변수 값(p.Model).
+var modelOverride atomic.Value // string
+
+// SettingKey — 선택한 모델을 app_settings에 저장할 때 쓰는 키.
+const SettingKey = "llm_model"
+
+// SetModel은 모든 Ollama 인스턴스가 쓸 모델을 바꾼다. ""면 환경변수 값으로 되돌린다.
+func SetModel(name string) { modelOverride.Store(name) }
+
+func (p *OllamaProvider) model() string {
+	if m, _ := modelOverride.Load().(string); m != "" {
+		return m
+	}
+	return p.Model
+}
+
+func (p *OllamaProvider) Name() string { return "ollama:" + p.model() }
+
+// 화면에서 고를 수 있는 모델 계열. 프롬프트·평가를 이 계열 기준으로 맞춘다.
+// shortcut: 코드에 고정, 고객별로 바꿔야 하면 환경변수로 뺀다
+var allowedFamilies = []string{"qwen4:", "gemma4:"}
+
+// Allowed — 화면에서 고를 수 있는 모델인지.
+func Allowed(name string) bool {
+	for _, f := range allowedFamilies {
+		if strings.HasPrefix(name, f) {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelInfo — 화면 모델 목록에 보여 줄 정보.
+type ModelInfo struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`   // 파일 크기(바이트) — 대략 필요한 메모리
+	Params string `json:"params"` // 예: "9.7B"
+}
+
+// ListModels는 Ollama에 설치된 모델 중 고를 수 있는 계열만 돌려준다 (GET /api/tags).
+func (p *OllamaProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(p.URL, "/")+"/api/tags", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Ollama 모델 목록 조회 실패: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("Ollama HTTP %d", resp.StatusCode)
+	}
+	var r struct {
+		Models []struct {
+			Name    string `json:"name"`
+			Size    int64  `json:"size"`
+			Details struct {
+				ParameterSize string `json:"parameter_size"`
+			} `json:"details"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return nil, fmt.Errorf("Ollama 모델 목록 파싱 실패: %w", err)
+	}
+	out := make([]ModelInfo, 0, len(r.Models))
+	for _, m := range r.Models {
+		if !Allowed(m.Name) {
+			continue
+		}
+		out = append(out, ModelInfo{Name: m.Name, Size: m.Size, Params: m.Details.ParameterSize})
+	}
+	return out, nil
+}
 
 type ollamaMessage struct {
 	Role    string `json:"role"`
@@ -57,7 +133,7 @@ type ollamaResponse struct {
 func (p *OllamaProvider) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	thinkOff := false // 로그 분석/요약은 추론 과정이 불필요 — 구조화 출력 우선
 	body := ollamaRequest{
-		Model: p.Model,
+		Model: p.model(),
 		Messages: []ollamaMessage{
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userPrompt},

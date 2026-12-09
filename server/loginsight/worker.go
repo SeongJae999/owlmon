@@ -182,7 +182,7 @@ func (w *Worker) processGroups(ctx context.Context, groups []LogGroup) (int, err
 		g.PastCases, _ = w.store.PastCases(ctx, g.TemplateHash, pastCasesPerGroup)
 		cached, _ := w.store.ByTemplate(ctx, g.TemplateHash, g.HostName, w.cfg.CacheTTL)
 		// 해설이 바뀌었거나 꺼졌거나, 분석 뒤 운영자가 새 라벨을 남겼으면 옛 분석을 재사용하지 않는다
-		if cached != nil && errCodeCacheOK(cached.ErrCodeSig) &&
+		if cached != nil && errCodeCacheOK(cached.ErrCodeSig) && w.sameModel(cached.ModelName) &&
 			(len(g.PastCases) == 0 || !g.PastCases[0].CreatedAt.After(cached.CreatedAt)) {
 			_ = w.store.TouchTemplate(ctx, g.TemplateHash)
 			continue
@@ -286,4 +286,10 @@ func rateLimit(groups []LogGroup, perHostPerMin int, window time.Duration) []Log
 		out = append(out, g)
 	}
 	return out
+}
+
+// sameModel — 모델을 바꾼 뒤에는 이전 모델의 분석을 재사용하지 않는다.
+func (w *Worker) sameModel(cached string) bool {
+	m, ok := w.analyzer.(interface{ ModelName() string })
+	return !ok || m.ModelName() == cached
 }

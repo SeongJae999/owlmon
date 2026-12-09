@@ -49,6 +49,7 @@ type AppContext struct {
 	RulesEngine        *rules.Engine
 	LogRuleMatchStore  *db.LogRuleMatchStore
 	LogInsightStore    *loginsight.Store // LLM 자동 분석 결과 저장소
+	SettingStore       *db.SettingStore  // 화면에서 고른 LLM 모델
 	LogInsightWorker   *loginsight.Worker
 	EmailConfig        *alert.EmailConfig
 	SNMPPoller         *snmppkg.Poller // 백그라운드 ticker와 HTTP handler가 공유 (한 인스턴스만)
@@ -100,6 +101,12 @@ func InitDB() *AppContext {
 		appCtx.LogRuleMatchStore = db.NewLogRuleMatchStore(pool)
 		appCtx.AuditStore = audit.NewStore(pool)
 		appCtx.LogInsightStore = loginsight.NewStore(pool)
+		appCtx.SettingStore = db.NewSettingStore(pool)
+		if err := appCtx.SettingStore.EnsureTables(context.Background()); err != nil {
+			log.Printf("설정 테이블 준비 실패: %v", err)
+		} else if m, err := appCtx.SettingStore.Get(context.Background(), llm.SettingKey); err == nil && llm.Allowed(m) {
+			llm.SetModel(m) // 재시작해도 화면에서 고른 모델 유지
+		}
 		// 조회 API·챗봇도 이 테이블의 열을 읽으므로 분석 워커가 꺼져 있어도 스키마를 맞춘다
 		if err := loginsight.EnsureTables(context.Background(), pool); err != nil {
 			log.Printf("로그 인사이트 테이블 준비 실패: %v", err)

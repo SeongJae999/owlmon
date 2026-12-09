@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { getLLMStatus } from '../api/llm'
 import { Sparkles, RefreshCw, AlertTriangle, Filter, ChevronDown, ChevronRight, FileText, Tag } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import {
@@ -85,6 +86,9 @@ export default function InsightDashboard() {
     }
   }
 
+  const { data: llmStatus } = useQuery({ queryKey: ['llmStatus'], queryFn: getLLMStatus, staleTime: 60_000 })
+  const model = llmStatus?.provider?.replace(/^ollama:/, '')
+
   const { data: status } = useQuery({
     queryKey: ['insightStatus'],
     queryFn: getInsightStatus,
@@ -117,6 +121,11 @@ export default function InsightDashboard() {
   return (
     <div className="space-y-6">
       <PageToolbar icon={Sparkles} title="AI 분석 결과" description="5분마다 오류·경고 로그를 AI가 읽고 원인과 조치를 정리합니다">
+        {model && (
+          <span title="모델은 OWL AI 창 위쪽에서 바꿉니다 (챗봇과 함께 적용)" className="text-xs text-base-400 self-center">
+            분석 모델: {model}
+          </span>
+        )}
         <Link to="/logs" className="flex items-center gap-2 px-4 py-2 rounded-lg border border-base-700 text-sm font-semibold text-base-300 hover:bg-base-800">
           <FileText size={16} /> 로그 검색
         </Link>

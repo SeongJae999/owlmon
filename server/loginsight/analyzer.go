@@ -31,6 +31,9 @@ type Analyzer struct {
 	ctxFn    ContextFunc
 }
 
+// ModelName — 지금 분석에 쓰는 모델. 화면에서 모델을 바꾸면 달라진다.
+func (a *Analyzer) ModelName() string { return a.provider.Name() }
+
 // Option — 함수형 옵션 패턴.
 type Option func(*Analyzer)
 

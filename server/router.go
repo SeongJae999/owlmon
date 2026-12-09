@@ -62,6 +62,7 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 		chatDeps.Health = appCtx.LogInsightWorker.Health
 	}
 	llmHandler := handler.NewLLMHandler(llm.NewProvider(), appCtx.HistoryStore, chatDeps)
+	llmHandler.Settings = appCtx.SettingStore
 
 	r.Post("/api/auth/login", authHandler.Login)
 	r.Get("/api/health", statusHandler.HealthCheck)
@@ -263,6 +264,8 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 
 		// LLM (로그 설명 + 알림 요약 + 챗봇)
 		r.Get("/api/llm/status", llmHandler.Status)
+		r.Get("/api/llm/models", llmHandler.Models)
+		r.With(auth.RequireAdmin).Put("/api/llm/model", llmHandler.SetModel)
 		r.Post("/api/llm/explain", llmHandler.ExplainLog)
 		r.Post("/api/llm/summary", llmHandler.SummarizeAlerts)
 		r.Post("/api/chat", llmHandler.Chat)
