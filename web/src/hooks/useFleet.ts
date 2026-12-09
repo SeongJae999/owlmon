@@ -10,9 +10,11 @@ import { getDPMStatus } from '../api/dpm'
 import { fetchAssets, locationText, type Asset } from '../api/asset'
 import { hostLabel } from '../config/hostLabels'
 import { defaultLayout, getTopologyLayout } from '../api/topology'
+import { useHypervisor, useHypervisorEnabled } from './useHypervisor'
 
 // 상황판과 메인 화면이 같은 기준(원인별 묶음, 확인된 문제 제외)으로 세도록 장비 상태 집계를 한곳에 둔다
-export type State = 'crit' | 'warn' | 'maint' | 'ok' | 'wait'
+// off: 일부러 꺼 둔 VM — 문제로 세지 않음
+export type State = 'crit' | 'warn' | 'maint' | 'ok' | 'wait' | 'off'
 export type Kind = '서버' | '네트워크 장비' | '웹사이트' | '데이터베이스'
 export interface AckKey { host: string; category: string; severity: string }
 
@@ -37,6 +39,8 @@ export interface Tile {
   purpose?: string
   location?: string // 자산 관리의 위치 — 장애 장비를 찾아가거나 업체에 알려 줄 때
   rackPlaced?: boolean // 랙 실장도에 그려지는 장비 — 위치를 누르면 랙 화면으로 보냄
+  agentless?: boolean // 에이전트 없는 VM — 값은 하이퍼바이저가 본 것만
+  parentHost?: string // VM이면 소속 노드의 서버 이름 — 장비 표에서 그 줄 아래로 묶음
   since?: string
   // 마지막으로 실제 수집된 시각(브라우저 시계, ms)과 이보다 오래되면 '수집 지연'으로 볼 기준 — 화면을 받아 온 시각과 다름
   sampledAt?: number
@@ -76,10 +80,10 @@ export function dataAge(tiles: Tile[], now: number) {
   return { oldestMs, lagging }
 }
 
-export const RANK: Record<State, number> = { crit: 0, warn: 1, wait: 2, maint: 3, ok: 4 }
+export const RANK: Record<State, number> = { crit: 0, warn: 1, wait: 2, maint: 3, ok: 4, off: 5 }
 // '확인 중'은 누가 보고 있는 것처럼 읽혀 응답 없는 장비를 방치하게 함
-export const LABEL: Record<State, string> = { crit: '위험', warn: '주의', maint: '점검 중', ok: '정상', wait: '응답 대기' }
-export const DOT: Record<State, string> = { crit: 'bg-rose-500', warn: 'bg-amber-400', maint: 'bg-purple-400', ok: 'bg-emerald-400', wait: 'bg-base-500' }
+export const LABEL: Record<State, string> = { crit: '위험', warn: '주의', maint: '점검 중', ok: '정상', wait: '응답 대기', off: '꺼짐' }
+export const DOT: Record<State, string> = { crit: 'bg-rose-500', warn: 'bg-amber-400', maint: 'bg-purple-400', ok: 'bg-emerald-400', wait: 'bg-base-500', off: 'bg-base-600' }
 export const KINDS: { name: Kind; unit: string; to: string }[] = [
   { name: '서버', unit: '대', to: '/?kind=서버' },
   { name: '네트워크 장비', unit: '대', to: '/snmp' },
@@ -138,6 +142,8 @@ export function useFleet() {
   const ssl = qSsl.data
   const qDpm = useQuery({ queryKey: ['dpmStatus'], queryFn: getDPMStatus, ...opts })
   const dpm = qDpm.data
+  // 가상화 — 연동한 곳만. 조회 실패는 서버 카드를 실패로 바꾸지 않음 (가상화 화면에서만 알림)
+  const hv = useHypervisor(useHypervisorEnabled()).data
 
   // 배치는 장비 상태가 아니라 설정이라 전체 "갱신 중단"에 넣지 않고, 실패하면 구성도 쪽에만 자동 배치임을 알림
   const qLayout = useQuery({ queryKey: ['topologyLayout'], queryFn: getTopologyLayout, ...opts })
@@ -238,6 +244,37 @@ export function useFleet() {
         to: `/detail?host=${encodeURIComponent(h)}`,
       })
     }
+    // VM은 서버 목록에 한 줄씩 — 에이전트가 있으면 그 서버 줄에 소속 노드만 붙이고, 없으면 하이퍼바이저 값으로 줄을 만듦
+    const hostSet = new Set(hosts)
+    const vmParent = new Map<string, string>() // VM 줄 이름 → 노드 서버 이름 (노드 장애 시 상위 영향으로 묶기)
+    for (const v of hv?.vms ?? []) {
+      const node = hv!.nodes.find(n => n.source === v.source && n.node === v.node)
+      const label = `${v.kind === 'lxc' ? '컨테이너' : 'VM'} · ${v.node}`
+      if (v.matched_host && hostSet.has(v.matched_host)) {
+        const x = tiles.find(t => t.key === `h-${v.matched_host}`)
+        if (x) { x.sub = [x.sub, label].filter(Boolean).join(' · '); if (node?.host_name && node.host_name !== x.name) x.parentHost = node.host_name }
+        if (node?.host_name) vmParent.set(v.matched_host, node.host_name)
+        continue
+      }
+      const st = v.stats
+      const nodeDown = !!node && !node.online
+      const lost = hv!.source_up[v.source] === false
+      const running = v.status === 'running'
+      const state: State = nodeDown ? 'crit' : lost ? 'wait' : running ? 'ok' : v.onboot ? 'warn' : 'off'
+      const name = v.name
+      if (node?.host_name) vmParent.set(name, node.host_name)
+      tiles.push({
+        key: `v-${v.source}/${v.vmid}`, kind: '서버', name, sub: label, state, agentless: true, down: nodeDown, parentHost: node?.host_name || undefined,
+        detail: nodeDown ? '노드 연결 끊김' : lost ? '가상화 수집 끊김' : running ? '에이전트 없음 — 하이퍼바이저 값' : v.onboot ? '자동 시작 VM인데 꺼짐' : '꺼짐',
+        // VM 사용률엔 알림 기준이 없음 — 막대는 중립색. 디스크는 VM(qemu)이면 하이퍼바이저가 모름
+        bars: running && st?.running && !nodeDown ? [
+          { label: 'CPU', value: st.cpu * 100, warn: Infinity, crit: Infinity },
+          { label: '메모리', value: st.mem_max ? (st.mem_used / st.mem_max) * 100 : null, warn: Infinity, crit: Infinity },
+          { label: '디스크', value: st.disk_max ? ((st.disk_used ?? 0) / st.disk_max) * 100 : null, warn: Infinity, crit: Infinity },
+        ] : undefined,
+        to: `/virtual#${encodeURIComponent(`${v.source}/${v.node}`)}`,
+      })
+    }
     for (const d of snmp ?? []) {
       const down = !!d.CollectedAt && !d.Up && !d.NoData
       const key = { host: d.Device.Name, category: 'snmp', severity: 'critical' }
@@ -324,6 +361,8 @@ export function useFleet() {
     // 위쪽 장비가 끊겨 함께 끊긴 장비는 따로 세지 않고 원인 장비 아래로 묶는다
     const topology = layout?.devices.length ? layout : defaultLayout(hosts, (snmp ?? []).map(d => d.Device.Name))
     const parentOf = new Map(topology.devices.map(d => [d.name, d.parent]))
+    // 하이퍼바이저가 알려 준 VM→노드는 사실이라 그대로 부모로 씀 — 구성도에 직접 적은 부모가 있으면 그게 우선
+    for (const [vm, node] of vmParent) if (!parentOf.get(vm)) parentOf.set(vm, node)
     // 짝은 한쪽에만 적혀 있어도 서로 짝
     const pairOf = new Map<string, string>()
     for (const d of topology.devices) if (d.pair) { pairOf.set(d.name, d.pair); if (!pairOf.has(d.pair)) pairOf.set(d.pair, d.name) }
@@ -341,9 +380,10 @@ export function useFleet() {
       }
       if (x.causedBy) { x.detail = `${x.causedBy} 장애 영향`; x.lead = undefined; x.tags = undefined }
     }
-    const topoByName = new Map<string, Tile>()
+    // 구성도엔 VM 줄이 그려지지 않음 — 같은 이름의 구성도 장비를 가리지 않게 뺌 (그래서 'off' 상태도 들어가지 않음)
+    const topoByName = new Map<string, Tile & { state: Exclude<State, 'off'> }>()
     for (const x of topoTiles) {
-      if (!topoByName.has(x.name)) topoByName.set(x.name, x)
+      if (!x.agentless && !topoByName.has(x.name)) topoByName.set(x.name, x as Tile & { state: Exclude<State, 'off'> })
       if (!x.causedBy) continue
       const l = caused.get(x.causedBy)
       if (l) l.push(x)
@@ -375,7 +415,7 @@ export function useFleet() {
     const crit = fresh.filter(x => x.state === 'crit').length
     const warn = fresh.filter(x => x.state === 'warn').length
     return { tiles, open, fresh, handling, crit, warn, impactOf, rowAckKeys, topoLookup, topology }
-  }, [hosts, hostStatuses, hostMetrics, alerts, maintenance, acks, cfg, snmp, snmpAt, hostAge, hostAgeAt, synth, ssl, dpm, layout, anomaly, assets, alertsUnknown])
+  }, [hosts, hostStatuses, hostMetrics, alerts, maintenance, acks, cfg, snmp, snmpAt, hostAge, hostAgeAt, synth, ssl, dpm, layout, anomaly, assets, alertsUnknown, hv])
 
   return {
     ...fleet, ...src, layout, synth, dataUpdatedAt, loading, layoutFailed: qLayout.isError && !qLayout.data?.devices.length,

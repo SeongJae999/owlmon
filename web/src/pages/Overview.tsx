@@ -9,6 +9,7 @@ import GroupCards from '../components/GroupCards'
 import StatusCounts from '../components/StatusCounts'
 import DataAge from '../components/DataAge'
 import { useFleet, KINDS, type Kind } from '../hooks/useFleet'
+import { useHypervisorEnabled } from '../hooks/useHypervisor'
 import { useClock } from '../hooks/useClock'
 import { setMaintenance } from '../api/alert'
 import { getMe } from '../api/auth'
@@ -41,6 +42,7 @@ export default function OverviewPage() {
   // 수집 지연 표시가 재조회 주기(15초) 사이에도 흐르게
   const now = useClock(15_000)
   const fleet = useFleet()
+  const hvEnabled = useHypervisorEnabled()
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 5 * 60_000 })
   const stale = fleet.stale(now)
 
@@ -91,7 +93,12 @@ export default function OverviewPage() {
           전체 <span className="tabular-nums text-base-500">{fleet.tiles.length}</span>
         </button>
         <GroupCards tiles={fleet.tiles} kindFailed={fleet.kindFailed} kindPending={fleet.kindPending} selected={filter} onSelect={setFilter}
-          now={now.getTime()} className="lg:grid-cols-1" />
+          now={now.getTime()} className="lg:grid-cols-1"
+          below={hvEnabled ? { 서버: (
+            <Link to="/virtual" className="inline-flex items-center gap-1 px-1 text-xs text-brand-300 hover:underline">
+              가상화 보기 <ChevronRight size={12} />
+            </Link>
+          ) } : undefined} />
       </aside>
     <div className="space-y-6 min-w-0">
 

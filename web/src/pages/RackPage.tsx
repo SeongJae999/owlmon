@@ -13,7 +13,7 @@ import { cn } from '../utils/cn'
 // 42U 랙이 한 화면(약 760px)에 들어오는 칸 높이
 const U_H = 18
 // 상태색은 왼쪽 막대와 점에만 — 정상 장비까지 색을 칠하면 장애 장비가 묻힘
-const BAR: Record<State, string> = { crit: 'bg-rose-500', warn: 'bg-amber-400', maint: 'bg-purple-400', ok: 'bg-base-600', wait: 'bg-base-700' }
+const BAR: Record<State, string> = { crit: 'bg-rose-500', warn: 'bg-amber-400', maint: 'bg-purple-400', ok: 'bg-base-600', wait: 'bg-base-700', off: 'bg-base-700' }
 const inputCls = 'h-9 px-2.5 rounded-lg bg-base-800 border border-base-700 text-sm text-base-100 focus:outline-none focus:border-brand-500'
 
 export default function RackPage() {

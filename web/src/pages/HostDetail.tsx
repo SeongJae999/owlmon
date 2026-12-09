@@ -23,6 +23,8 @@ import { getHostSpec } from '../api/specs'
 import { fetchAssets, locationText } from '../api/asset'
 import { ChevronLeft, Server, ShieldAlert, ArrowLeft } from 'lucide-react'
 import { cn } from '../utils/cn'
+import VMTable from '../components/VMTable'
+import { useHypervisor, useHypervisorEnabled } from '../hooks/useHypervisor'
 
 export default function HostDetailPage() {
   const [searchParams] = useSearchParams()
@@ -38,6 +40,13 @@ export default function HostDetailPage() {
   const { data: anomalyData } = useAnomalyData()
   const { data: alertCfg } = useQuery({ queryKey: ['alertConfig'], queryFn: getAlertConfig })
   const th = thresholds(alertCfg)
+  // 가상화 — 연동한 곳만 조회·표시. 이 서버가 노드면 그 위 VM, VM이면 소속 노드
+  const hvEnabled = useHypervisorEnabled()
+  const { data: hv } = useHypervisor(hvEnabled && !!hostName)
+  const hvNode = hv?.nodes.find(n => n.host_name === hostName)
+  const hvVMs = hvNode ? hv!.vms.filter(v => v.source === hvNode.source && v.node === hvNode.node) : []
+  const hvSelf = hv?.vms.find(v => v.matched_host === hostName)
+  const hvParent = hvSelf && hv!.nodes.find(n => n.source === hvSelf.source && n.node === hvSelf.node)
   const { data: activeAlerts = [], refetch: refetchAlerts, isError: alertsError, isPending: alertsPending } = useAlertStatus()
   const { data: maintenanceHosts = [] } = useMaintenanceHosts()
   const { data: assets = [] } = useQuery({ queryKey: ['assets'], queryFn: fetchAssets, staleTime: 5 * 60_000 })
@@ -133,6 +142,14 @@ export default function HostDetailPage() {
             {location && (
               <p className="text-sm text-base-300 mt-0.5 truncate" title={location}>
                 위치 {rackPlaced ? <Link to={`/racks?focus=${encodeURIComponent(hostName)}`} className="hover:text-base-100 hover:underline">{location}</Link> : location}
+              </p>
+            )}
+            {hvSelf && (
+              <p className="text-sm text-base-300 mt-0.5 truncate">
+                소속 노드 {hvParent?.host_name
+                  ? <Link to={`/detail?host=${encodeURIComponent(hvParent.host_name)}`} className="hover:text-base-100 hover:underline">{hvSelf.node}</Link>
+                  : <Link to="/virtual" className="hover:text-base-100 hover:underline">{hvSelf.node}</Link>}
+                <span className="text-base-500"> · {hvSelf.kind === 'lxc' ? '컨테이너' : 'VM'} #{hvSelf.vmid}</span>
               </p>
             )}
             {/* 호스트 스펙 인라인 (CPU/RAM 한 줄) — 별도 카드 대신 헤더에 압축 */}
@@ -232,6 +249,22 @@ export default function HostDetailPage() {
           />
         </div>
       </div>
+
+      {hvNode && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-1 h-5 bg-brand-500 rounded-full" />
+              <h2 className="text-base font-bold text-base-100">이 노드의 VM</h2>
+              <span className="text-xs font-semibold text-base-500 tabular-nums">{hvVMs.length}개 · 실행 {hvVMs.filter(v => v.status === 'running').length}</span>
+            </div>
+            <Link to="/virtual" className="text-xs font-semibold text-brand-400 hover:text-brand-300">가상화 전체 보기</Link>
+          </div>
+          <div className="rounded-xl border border-base-800 bg-base-900/50">
+            <VMTable vms={hvVMs} nodeOnline={hvNode.online} />
+          </div>
+        </div>
+      )}
 
       {/* 디스크별 사용량 (마운트포인트별 잔여 용량) */}
       <div className="space-y-4">

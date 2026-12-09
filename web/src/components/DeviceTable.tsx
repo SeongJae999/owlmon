@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
-import { AlertTriangle, Monitor, Search, Wrench } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Monitor, Search, Wrench } from 'lucide-react'
 import { KINDS, LABEL, DOT, type Kind, type Tile } from '../hooks/useFleet'
 import { cn } from '../utils/cn'
 import Pager from './Pager'
@@ -17,11 +17,12 @@ interface Props {
 
 
 // 정상 막대는 중립색 — 수십 행 모두에 색을 칠하면 기준을 넘은 칸이 묻힘
-function Meter({ label, value, warn, crit }: { label: string; value: number | null; warn: number; crit: number }) {
+// wide: 저장소 이름처럼 긴 이름표 (폭을 고정하지 않음)
+export function Meter({ label, value, warn, crit, wide }: { label: string; value: number | null; warn: number; crit: number; wide?: boolean }) {
   const level = value === null ? null : value >= crit ? 'crit' : value >= warn ? 'warn' : 'ok'
   return (
-    <span className="inline-flex items-center gap-1.5 w-[104px]">
-      <span className="w-9 shrink-0 text-xs text-base-500">{label}</span>
+    <span className={cn('inline-flex items-center gap-1.5', !wide && 'w-[104px]')}>
+      <span className={cn('shrink-0 text-xs text-base-500', !wide && 'w-9')}>{label}</span>
       <span className="h-1.5 w-8 shrink-0 rounded-full bg-base-800 overflow-hidden">
         {value !== null && (
           <span
@@ -61,8 +62,24 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, ca
       .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.name.localeCompare(b.name))
   }, [tiles, filter])
   const q = query.trim().toLowerCase()
-  const found = useMemo(() => q ? rows.filter(x => [x.name, x.sub, x.purpose, x.location].some(v => v?.toLowerCase().includes(q))) : rows, [rows, q])
+  // VM은 소속 노드 서버 줄 아래로 묶음 — 노드 줄이 목록에 없으면(필터 등) 그냥 한 줄로
+  const { top, kidsOf } = useMemo(() => {
+    const names = new Set(rows.filter(x => x.kind === '서버' && !x.parentHost).map(x => x.name))
+    const kidsOf = new Map<string, Tile[]>()
+    for (const x of rows) {
+      if (!x.parentHost || !names.has(x.parentHost)) continue
+      const l = kidsOf.get(x.parentHost)
+      if (l) l.push(x)
+      else kidsOf.set(x.parentHost, [x])
+    }
+    return { top: rows.filter(x => !x.parentHost || !names.has(x.parentHost)), kidsOf }
+  }, [rows])
+  const hit = (x: Tile) => [x.name, x.sub, x.purpose, x.location].some(v => v?.toLowerCase().includes(q))
+  // 검색어가 VM에 맞으면 그 노드 줄을 남기고 맞은 VM만 펼쳐 보임
+  const found = useMemo(() => q ? top.filter(x => hit(x) || kidsOf.get(x.name)?.some(hit)) : top, [top, kidsOf, q]) // eslint-disable-line react-hooks/exhaustive-deps
   const view = paged(found, page)
+  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  const toggle = (name: string) => setOpen(prev => { const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n })
   const anyFailed = KINDS.some(g => kindFailed(g.name))
 
   const empty = (msg: string, hint: string, failed = false) => (
@@ -123,7 +140,38 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, ca
           </tr>
         </thead>
         <tbody className="divide-y divide-base-800/70">
-          {view.rows.map(x => {
+          {view.rows.flatMap(p => {
+            const kids = kidsOf.get(p.name) ?? []
+            const shown = q && !hit(p) ? kids.filter(hit) : kids
+            const expanded = open.has(p.name) || (!!q && shown.length > 0 && kids.some(hit))
+            const run = kids.filter(k => k.state === 'ok').length
+            const off = kids.filter(k => k.state === 'off').length
+            const issues = kids.filter(k => (k.state === 'crit' || k.state === 'warn') && !k.causedBy).length
+            return [row(p, false), ...(kids.length === 0 ? [] : [
+              <tr key={`${p.key}-vms`} className="h-9">
+                <td />
+                <td colSpan={4} className="px-3">
+                  <button type="button" onClick={() => toggle(p.name)} aria-expanded={expanded}
+                    className="inline-flex items-center gap-1 text-xs text-base-400 hover:text-base-200">
+                    <ChevronRight size={13} className={cn('transition-transform', expanded && 'rotate-90')} />
+                    VM {kids.length}개
+                    <span className="text-base-500 tabular-nums">(실행 {run}{off > 0 && ` · 꺼짐 ${off}`})</span>
+                    {issues > 0 && <span className="ml-1 text-amber-300 tabular-nums">주의 {issues}</span>}
+                  </button>
+                </td>
+              </tr>,
+              ...(expanded ? shown.map(k => row(k, true)) : []),
+            ])]
+          })}
+        </tbody>
+      </table>
+      </div>
+      )}
+      <Pager total={found.length} page={view.page} onPage={p => setView(query, p)} />
+    </div>
+  )
+
+  function row(x: Tile, nested: boolean) {
             const bad = x.state === 'crit' || x.state === 'warn'
             const problem = bad && !x.acked && !x.causedBy
             // 최근 조회가 실패하면 지난 "정상"을 그대로 믿지 않음 (위험·주의는 지난 값이라도 계속 보여 줌)
@@ -139,7 +187,7 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, ca
                     unknown || (bad && x.acked) || x.causedBy ? 'bg-base-500' : DOT[x.state])} />
                   <span className="sr-only">{label}</span>
                 </td>
-                <td className="px-3 max-w-0 w-[28%]">
+                <td className={cn('px-3 max-w-0 w-[28%]', nested && 'pl-9')}>
                   <Link to={x.to} onClick={e => e.stopPropagation()} className={cn('block truncate hover:underline', problem ? 'font-semibold text-base-50' : 'text-base-200')}>
                     {x.name}
                   </Link>
@@ -150,7 +198,7 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, ca
                     <span className="whitespace-nowrap">{x.kind}</span>{x.sub && <span className="ml-1.5 text-xs text-base-500">{x.sub}</span>}
                   </span>
                 </td>
-                <td className="px-3 whitespace-nowrap">
+                <td className="px-3 whitespace-nowrap" title={x.agentless ? x.detail : undefined}>
                   {server && x.bars && !x.down ? (
                     <span className="inline-flex items-center gap-3">
                       {x.bars.map(b => <Meter key={b.label} label={b.label} value={b.value} warn={b.warn} crit={b.crit} />)}
@@ -160,7 +208,7 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, ca
                   )}
                 </td>
                 <td className="px-3 text-right">
-                  {server && canMaint && (
+                  {server && canMaint && !x.agentless && (
                     <button
                       type="button"
                       onClick={e => { e.stopPropagation(); onToggleMaintenance(x.name, x.state !== 'maint') }}
@@ -175,12 +223,5 @@ export default function DeviceTable({ tiles, filter, kindFailed, kindPending, ca
                 </td>
               </tr>
             )
-          })}
-        </tbody>
-      </table>
-      </div>
-      )}
-      <Pager total={found.length} page={view.page} onPage={p => setView(query, p)} />
-    </div>
-  )
+  }
 }

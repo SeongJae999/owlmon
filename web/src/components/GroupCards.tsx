@@ -15,6 +15,7 @@ interface Props {
   selected?: Kind | null
   onSelect?: (g: Kind | null) => void
   now?: number // 있으면 종류마다 실제 수집이 늦은 장비 수를 함께 보임
+  below?: Partial<Record<Kind, React.ReactNode>> // 그 종류 카드 바로 아래에 붙일 것 (예: 서버 → 가상화 보기)
   className?: string
 }
 
@@ -24,11 +25,14 @@ function Card({ to, onClick, pressed, className, children }: { to: string; onCli
     : <Link to={to} className={className}>{children}</Link>
 }
 
-export default function GroupCards({ tiles, kindFailed, kindPending, large, selected, onSelect, now, className }: Props) {
+export default function GroupCards({ tiles, kindFailed, kindPending, large, selected, onSelect, now, below, className }: Props) {
   return (
     <div className={cn('grid grid-cols-2 lg:grid-cols-4 gap-3', className)}>
       {KINDS.map(g => {
-        const list = tiles.filter(x => x.kind === g.name)
+        // 에이전트 없는 VM은 대수에 넣지 않고 'VM N'으로 따로 — 실제 기계 수가 흐려지지 않게
+        const all = tiles.filter(x => x.kind === g.name)
+        const list = all.filter(x => !x.agentless)
+        const vms = all.length - list.length
         // 위쪽 장비 장애로 함께 끊긴 장비는 원인 쪽에서 한 번만 셈 — 머리글·처리할 문제 숫자와 맞추기 위해
         const crit = list.filter(x => x.state === 'crit' && !x.acked && !x.causedBy).length
         const warn = list.filter(x => x.state === 'warn' && !x.acked && !x.causedBy).length
@@ -44,7 +48,7 @@ export default function GroupCards({ tiles, kindFailed, kindPending, large, sele
         const tone = TONES[fail ? 'amber' : waiting || list.length === 0 ? 'slate' : crit ? 'rose' : warn ? 'amber' : handling || wait || caused ? 'slate' : 'emerald']
         const Icon = ICON[g.name]
         const num = cn('font-bold tabular-nums', large ? 'text-xl' : 'text-base')
-        return (
+        const card = (
           <Card
             key={g.name}
             to={g.to}
@@ -73,6 +77,7 @@ export default function GroupCards({ tiles, kindFailed, kindPending, large, sele
                 {!fail && !waiting && handling > 0 && <span className="text-base-500 tabular-nums">확인 {handling}</span>}
                 {!fail && !waiting && maint > 0 && <span className="text-base-500 tabular-nums">점검 {maint}</span>}
                 {!fail && !waiting && wait > 0 && <span className="text-base-500 tabular-nums">응답 대기 {wait}</span>}
+                {!fail && !waiting && vms > 0 && <span className="text-base-500 tabular-nums">VM {vms}</span>}
                 {!fail && !waiting && lagging > 0 && (
                   <span className="inline-flex items-center gap-1 text-base-500 tabular-nums" title="실제 수집이 기준보다 늦은 장비 — 화면의 값이 그만큼 오래됨">
                     <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />수집 지연 {lagging}
@@ -82,6 +87,7 @@ export default function GroupCards({ tiles, kindFailed, kindPending, large, sele
             </div>
           </Card>
         )
+        return below?.[g.name] ? <div key={g.name} className="space-y-1.5">{card}{below[g.name]}</div> : card
       })}
     </div>
   )
