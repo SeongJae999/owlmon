@@ -18,8 +18,8 @@ set -uo pipefail
 # 주의: SSH alias 이름은 OWLmon host_name과 다를 수 있음
 # 예: OWLmon에서 "will"로 표시되는 호스트 = SSH alias "will-server" (172.30.1.81)
 HOSTS="${HOSTS:-willdev willkomo will-server hi-solution}"
-AGENT_DIR="${AGENT_DIR:-/Users/skane/mango/owlmon/agent}"
-BUILD_OUT="/tmp/owlmon-agent-linux-amd64"
+AGENT_DIR="${AGENT_DIR:-$(dirname "$0")/../agent}"
+BUILD_OUT="$(mktemp -d -t owlmon)/owlmon-agent-linux-amd64"
 
 # 색상
 if [ -t 1 ]; then
@@ -35,8 +35,8 @@ echo
 
 # ─── 1. 빌드 ──────────────────────────────────────────────
 echo "${CYN}[1/3] Linux amd64 빌드 (CGO=0)${RST}"
-cd "$AGENT_DIR"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o "$BUILD_OUT" .
+cd "$AGENT_DIR" || { echo "${RED}❌ 에이전트 폴더 없음: $AGENT_DIR${RST}"; exit 1; }
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o "$BUILD_OUT" . || { echo "${RED}❌ 빌드 실패${RST}"; exit 1; }
 SIZE=$(du -h "$BUILD_OUT" | awk '{print $1}')
 echo "      → ${GRN}$BUILD_OUT ($SIZE)${RST}"
 echo
@@ -58,7 +58,7 @@ for HOST in $HOSTS; do
     fi
 
     # rsync 전송
-    if ! rsync -az "$BUILD_OUT" "$HOST:/tmp/owlmon-agent-new" 2>&1 | tail -3; then
+    if ! rsync -az "$BUILD_OUT" "$HOST:owlmon-agent-new" 2>&1 | tail -3; then
         echo "  ${RED}❌ rsync 실패${RST}"
         FAIL+=("$HOST")
         echo
@@ -83,7 +83,7 @@ for HOST in $HOSTS; do
     REMOTE_SCRIPT='
         set -e
         '"$SUDO"' systemctl stop owlmon-agent
-        '"$SUDO"' cp /tmp/owlmon-agent-new /opt/owlmon/owlmon-agent
+        '"$SUDO"' cp ~/owlmon-agent-new /opt/owlmon/owlmon-agent
         '"$SUDO"' chmod +x /opt/owlmon/owlmon-agent
         '"$SUDO"' chown owlmon-agent:owlmon-agent /opt/owlmon/owlmon-agent
         if ! '"$SUDO"' grep -q "^self_update:" /opt/owlmon/config.yaml 2>/dev/null; then
