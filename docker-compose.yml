@@ -89,6 +89,7 @@ services:
       #   openai: OPENAI_API_KEY 필요. 외부 API. 망분리 환경 불가
       #   ollama: 자체 호스팅. OWLMON_OLLAMA_URL 지정. 망분리 환경 OK
       - OWLMON_LLM_PROVIDER=${OWLMON_LLM_PROVIDER:-}
+      - OWLMON_CHAT_TOOLS=${OWLMON_CHAT_TOOLS:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OWLMON_OPENAI_MODEL=${OWLMON_OPENAI_MODEL:-gpt-4o-mini}
       - OWLMON_OLLAMA_URL=${OWLMON_OLLAMA_URL:-http://host.docker.internal:11434}
