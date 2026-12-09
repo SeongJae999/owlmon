@@ -71,7 +71,7 @@ type Poller struct {
 	counters map[string]*ifCounter   // "deviceID:ifIndex" → 이전 카운터
 	inflight map[int64]bool          // 폴링 진행 중인 장비 (느린 장비 중복 폴링 → 고루틴 누적 방지)
 	watch    map[int64]*downWatch    // 장애 알림용 판정 (Observe)
-	slots    chan struct{}           // 동시 폴링 상한 — 30초마다 장비 수만큼 UDP 소켓이 한꺼번에 열리지 않게
+	slots    chan struct{}           // 동시 폴링 상한 — 60초마다 장비 수만큼 UDP 소켓이 한꺼번에 열리지 않게
 }
 
 // 응답 없는 장비는 한 번에 약 6초 자리를 잡음 — 3,000대가 2분(판정 근거 유효 시간) 안에 한 바퀴 돌 만큼

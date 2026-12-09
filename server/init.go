@@ -349,7 +349,7 @@ func InitWorkers(ctx context.Context, appCtx *AppContext, checker *alert.Checker
 		go func() {
 			var agentSeen map[string]bool
 			var seenAt time.Time
-			ticker := time.NewTicker(30 * time.Second) // 60s → 30s (UI 갱신 체감 ↑)
+			ticker := time.NewTicker(60 * time.Second) // 에이전트 SNMP·서비스 체크와 같은 60초
 			defer ticker.Stop()
 			for {
 				devices, err := appCtx.SNMPDeviceStore.List(ctx)

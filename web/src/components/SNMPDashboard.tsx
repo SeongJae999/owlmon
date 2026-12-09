@@ -121,7 +121,7 @@ function DeviceCard({ status, onDelete, onEdit }: { status: DeviceStatus; onDele
               <p className="text-xs text-rose-300/90 break-words font-mono">{status.LastError}</p>
             ) : (
               <p className="text-xs text-rose-300/80">
-                30초마다 다시 확인합니다. 계속 응답이 없으면 장비의 SNMP 기능이 켜져 있는지, 접속 암호(Community)와 방화벽 설정을 확인하세요.
+                1분마다 다시 확인합니다. 계속 응답이 없으면 장비의 SNMP 기능이 켜져 있는지, 접속 암호(Community)와 방화벽 설정을 확인하세요.
               </p>
             )}
           </div>
@@ -233,7 +233,7 @@ export default function SNMPDashboard() {
   const { data: statuses = [] } = useQuery({
     queryKey: ['snmpStatus'],
     queryFn: getSNMPStatus,
-    refetchInterval: fastRefresh ? 2000 : 15000, // 등록 직후 2초, 평소 15초 (서버 ticker는 30초)
+    refetchInterval: fastRefresh ? 2000 : 15000, // 등록 직후 2초, 평소 15초 (서버 ticker는 60초)
   })
 
   const addMutation = useMutation({
@@ -391,7 +391,7 @@ export default function SNMPDashboard() {
                 <div className="text-xs text-base-400 leading-relaxed">
                   첫 SNMP 폴링 대기 중...
                   <div className="text-xs text-base-500 mt-1">
-                    응답 도착 시 즉시 갱신됨 (최대 30초)
+                    응답 도착 시 즉시 갱신됨 (최대 1분)
                   </div>
                 </div>
               </div>

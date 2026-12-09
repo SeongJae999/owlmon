@@ -92,8 +92,8 @@ func SNMPStatusAll(prometheusURL string) (map[string]*SNMPSnapshot, error) {
 	// rate는 메트릭 이름을 지워 in/out을 한 조회로 구분할 수 없음. 수집기가 둘이면 같은 포트가 두 번 나와 sum이 아니라 max
 	qs := []string{
 		`{__name__=~"snmp_device_up|snmp_device_uptime_seconds|snmp_device_response_ms_milliseconds|snmp_switch_if_oper_up|snmp_printer_supply_percent|snmp_printer_total_pages"}`,
-		`max by (device, if_index) (rate(snmp_switch_if_in_bytes_total[2m]))`,
-		`max by (device, if_index) (rate(snmp_switch_if_out_bytes_total[2m]))`,
+		`max by (device, if_index) (rate(snmp_switch_if_in_bytes_total[4m]))`,
+		`max by (device, if_index) (rate(snmp_switch_if_out_bytes_total[4m]))`,
 	}
 	rs := make([]*promResult, len(qs))
 	for i, q := range qs {

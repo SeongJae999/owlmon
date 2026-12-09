@@ -41,7 +41,7 @@ type SelfUpdateConfig struct {
 // 학교/공공기관 망분리 환경에서 OWLmon 서버가 직접 SNMP 못 닿을 때 사용.
 type SNMPConfig struct {
 	Enabled      bool          `yaml:"enabled"`
-	PollInterval time.Duration `yaml:"poll_interval"` // 기본 30초
+	PollInterval time.Duration `yaml:"poll_interval"` // 기본 60초 (서비스 체크와 같은 주기)
 	Devices      []SNMPDevice  `yaml:"devices"`
 }
 
@@ -109,7 +109,7 @@ func Load(path string) (*Config, error) {
 	}
 	// SNMP 기본값
 	if cfg.SNMP.PollInterval == 0 {
-		cfg.SNMP.PollInterval = 30 * time.Second
+		cfg.SNMP.PollInterval = 60 * time.Second
 	}
 	for i := range cfg.SNMP.Devices {
 		if cfg.SNMP.Devices[i].Community == "" {
