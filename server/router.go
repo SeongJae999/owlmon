@@ -78,10 +78,17 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 	if appCtx.SpecsStore != nil {
 		specsHandler = handler.NewSpecsHandler(appCtx.SpecsStore)
 	}
+	var hvHandler *handler.HypervisorHandler
+	if appCtx.HypervisorStore != nil {
+		hvHandler = handler.NewHypervisorHandler(appCtx.HypervisorStore, prometheusURL)
+	}
 	r.Group(func(r chi.Router) {
 		r.Use(agentKeyAuth)
 		if specsHandler != nil {
 			r.Post("/api/agent/specs", specsHandler.Ingest)
+		}
+		if hvHandler != nil {
+			r.Post("/api/agent/hypervisor", hvHandler.Ingest)
 		}
 	})
 	// 바이너리 확인/다운로드 — 에이전트 키(self-update) 또는 설치 중인 서버의 등록 토큰
@@ -188,6 +195,12 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 			r.Put("/api/snmp/devices/{id}", snmpHandler.UpdateDevice)
 			r.Delete("/api/snmp/devices/{id}", snmpHandler.DeleteDevice)
 			r.Get("/api/snmp/status", snmpHandler.GetStatus)
+		}
+
+		// 가상화 — 조회만 (등록은 하이퍼바이저 호스트 에이전트 설정으로)
+		if hvHandler != nil {
+			r.Get("/api/hypervisor/summary", hvHandler.Summary)
+			r.Get("/api/hypervisor", hvHandler.List)
 		}
 
 		// SSL

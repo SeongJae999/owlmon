@@ -46,6 +46,7 @@ type AppContext struct {
 	AuditStore         *audit.Store
 	AgentStore         *db.AgentStore
 	SpecsStore         *db.SpecsStore
+	HypervisorStore    *db.HypervisorStore // 하이퍼바이저 연동 (쓰는 곳만 데이터가 생김)
 	RulesEngine        *rules.Engine
 	LogRuleMatchStore  *db.LogRuleMatchStore
 	LogInsightStore    *loginsight.Store // LLM 자동 분석 결과 저장소
@@ -92,15 +93,20 @@ func InitDB() *AppContext {
 			log.Printf("로그 라벨 칸 준비 실패: %v", err)
 		}
 		appCtx.SyntheticStore = db.NewSyntheticStore(pool)
-		appCtx.DPMStore = db.NewDPMStore(pool)
 		if err := appCtx.SyntheticStore.EnsureColumns(context.Background()); err != nil {
 			log.Printf("⚠️ 웹사이트 느림 기준 칸 준비 실패: %v", err)
 		}
+		appCtx.DPMStore = db.NewDPMStore(pool)
 		appCtx.AgentStore = db.NewAgentStore(pool)
 		if err := appCtx.AgentStore.EnsureTables(context.Background()); err != nil {
 			log.Fatalf("에이전트 키 표 준비 실패 — 종료 (평문 키가 남지 않게): %v", err)
 		}
 		appCtx.SpecsStore = db.NewSpecsStore(pool)
+		if hs := db.NewHypervisorStore(pool); hs.EnsureTables(context.Background()) != nil {
+			log.Printf("가상화 표 준비 실패 — 가상화 연동만 끔")
+		} else {
+			appCtx.HypervisorStore = hs
+		}
 		appCtx.LogRuleMatchStore = db.NewLogRuleMatchStore(pool)
 		appCtx.AuditStore = audit.NewStore(pool)
 		appCtx.LogInsightStore = loginsight.NewStore(pool)

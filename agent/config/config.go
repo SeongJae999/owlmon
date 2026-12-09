@@ -26,6 +26,7 @@ type Config struct {
 	Checks           []CheckConfig    `yaml:"checks"`      // 서비스 체크 목록
 	Logs             LogConfig        `yaml:"logs"`        // 로그 수집 설정
 	SNMP             SNMPConfig       `yaml:"snmp"`        // SNMP 프록시 폴링 (망분리 환경에서 OWLmon 서버 대신 폴링)
+	Hypervisor       HypervisorConfig `yaml:"hypervisor"`  // 하이퍼바이저 VM 수집 (쓰는 곳만 켬)
 	SelfUpdate       SelfUpdateConfig `yaml:"self_update"` // agent 자가 업데이트
 }
 
@@ -35,6 +36,17 @@ type SelfUpdateConfig struct {
 	Enabled       bool          `yaml:"enabled"`        // 기본 false (opt-in)
 	CheckInterval time.Duration `yaml:"check_interval"` // 기본 6h
 	BinaryPath    string        `yaml:"binary_path"`    // 기본 /opt/owlmon/owlmon-agent
+}
+
+// HypervisorConfig는 하이퍼바이저 호스트에 깐 에이전트가 자기 노드의 관리 API를 읽는 설정입니다.
+// 비root 에이전트가 읽기 전용 토큰으로 로컬 API만 부른다 (qm·pvesh는 root 전용이라 쓰지 않음).
+type HypervisorConfig struct {
+	Enabled      bool          `yaml:"enabled"`       // 기본 false (opt-in)
+	Type         string        `yaml:"type"`          // 지금은 "proxmox"만
+	URL          string        `yaml:"url"`           // 기본 https://127.0.0.1:8006
+	Token        string        `yaml:"token"`         // "user@realm!tokenid=secret" (PVEAuditor 읽기 전용)
+	CertSHA256   string        `yaml:"cert_sha256"`   // 자체 서명 인증서 지문. 비우면 시스템 CA로 검증
+	PollInterval time.Duration `yaml:"poll_interval"` // 기본 60초
 }
 
 // SNMPConfig는 에이전트가 사내 SNMP 장비를 대신 폴링하는 설정입니다.
@@ -123,6 +135,16 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
+	if cfg.Hypervisor.Type == "" {
+		cfg.Hypervisor.Type = "proxmox"
+	}
+	if cfg.Hypervisor.URL == "" {
+		cfg.Hypervisor.URL = "https://127.0.0.1:8006"
+	}
+	if cfg.Hypervisor.PollInterval == 0 {
+		cfg.Hypervisor.PollInterval = 60 * time.Second
+	}
+
 	return &cfg, nil
 }
 
@@ -136,27 +158,36 @@ var (
 // PinServerCert — 서버 인증서를 지문으로 고정한다. 자체 서명이라 CA 검증은 못 하지만
 // 지문이 다른 인증서(중간자)는 거부하므로 검증을 끄는 것(-k)보다 안전하다.
 func PinServerCert(fingerprint string) error {
-	want, err := hex.DecodeString(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(fingerprint)), ":", ""))
-	if err != nil || len(want) != sha256.Size {
-		return fmt.Errorf("server_cert_sha256 형식 오류 (sha256 16진수 64자): %q", fingerprint)
+	c, err := PinnedTLS("server_cert_sha256", fingerprint, "서버 인증서 지문 불일치 — 설치 명령의 지문과 다른 인증서 (인증서를 바꿨다면 [서버 추가]로 다시 설치)")
+	if err != nil {
+		return err
 	}
-	serverTLS = &tls.Config{
-		InsecureSkipVerify: true, // CA 검증 대신 아래 지문 비교로 검증
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 {
-				return errors.New("서버 인증서 없음")
-			}
-			got := sha256.Sum256(cs.PeerCertificates[0].Raw)
-			if subtle.ConstantTimeCompare(got[:], want) != 1 {
-				return errors.New("서버 인증서 지문 불일치 — 설치 명령의 지문과 다른 인증서 (인증서를 바꿨다면 [서버 추가]로 다시 설치)")
-			}
-			return nil
-		},
-	}
+	serverTLS = c
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = serverTLS
 	serverTransport = t
 	return nil
+}
+
+// PinnedTLS — 지문이 같은 인증서만 믿는 TLS 설정 (OWLmon 서버·하이퍼바이저 API 공용). field는 오류 메시지용 설정 이름
+func PinnedTLS(field, fingerprint, mismatch string) (*tls.Config, error) {
+	want, err := hex.DecodeString(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(fingerprint)), ":", ""))
+	if err != nil || len(want) != sha256.Size {
+		return nil, fmt.Errorf("%s 형식 오류 (sha256 16진수 64자): %q", field, fingerprint)
+	}
+	return &tls.Config{
+		InsecureSkipVerify: true, // CA 검증 대신 아래 지문 비교로 검증
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("인증서 없음")
+			}
+			got := sha256.Sum256(cs.PeerCertificates[0].Raw)
+			if subtle.ConstantTimeCompare(got[:], want) != 1 {
+				return errors.New(mismatch)
+			}
+			return nil
+		},
+	}, nil
 }
 
 // ServerTLS — 메트릭 gRPC용. 지문 고정이 없으면 시스템 CA로 검증하는 기본 설정.

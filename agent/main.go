@@ -19,11 +19,13 @@ import (
 	"github.com/seongJae/owlmon/agent/collector"
 	"github.com/seongJae/owlmon/agent/config"
 	"github.com/seongJae/owlmon/agent/exporter"
+	"github.com/seongJae/owlmon/agent/hypervisor"
 	"github.com/seongJae/owlmon/agent/logtail"
 	"github.com/seongJae/owlmon/agent/selfupdate"
 	"github.com/seongJae/owlmon/agent/service"
 	"github.com/seongJae/owlmon/agent/snmp"
 	"github.com/seongJae/owlmon/agent/specs"
+	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -183,6 +185,13 @@ func startAgent() func() {
 		}
 	}
 
+	// 하이퍼바이저 VM 수집 — 쓰는 곳만 켬. 설정이 틀리면 이 기능만 끄고 나머지는 그대로 돈다
+	if cfg.Hypervisor.Enabled {
+		if err := startHypervisor(ctx, meter, cfg.Hypervisor, hostname, serverURL, agentKey); err != nil {
+			log.Printf("[가상화] 수집 끔: %v", err)
+		}
+	}
+
 	// Self-update — opt-in (config.self_update.enabled: true 일 때만)
 	if cfg.SelfUpdate.Enabled {
 		selfupdate.Start(ctx, selfupdate.Config{
@@ -195,8 +204,8 @@ func startAgent() func() {
 	}
 
 	log.Printf("owlmon-agent 시작 (호스트: %s, endpoint: %s)", hostname, endpoint)
-	log.Printf("수집 주기: %s | 서비스 체크: %d개 | SNMP 장비: %d개 | self-update: %v",
-		collectInterval, len(cfg.Checks), len(cfg.SNMP.Devices), cfg.SelfUpdate.Enabled)
+	log.Printf("수집 주기: %s | 서비스 체크: %d개 | SNMP 장비: %d개 | 가상화: %v | self-update: %v",
+		collectInterval, len(cfg.Checks), len(cfg.SNMP.Devices), cfg.Hypervisor.Enabled, cfg.SelfUpdate.Enabled)
 
 	// 스펙 1회 수집/전송 (백그라운드 — 실패해도 메트릭 송신엔 영향 없음)
 	go sendSpecsOnce(ctx, serverURL, agentKey)
@@ -292,4 +301,28 @@ func enroll(serverURL, token string) (string, error) {
 		return out.Key, nil
 	}
 	return "", lastErr
+}
+
+func startHypervisor(ctx context.Context, meter otelmetric.Meter, hc config.HypervisorConfig, hostname, serverURL, agentKey string) error {
+	if hc.Type != "proxmox" {
+		return fmt.Errorf("hypervisor.type %q 미지원 (proxmox만)", hc.Type)
+	}
+	var tlsConf *tls.Config
+	if hc.CertSHA256 != "" {
+		c, err := config.PinnedTLS("hypervisor.cert_sha256", hc.CertSHA256, "Proxmox 인증서 지문 불일치 — hypervisor.cert_sha256 확인")
+		if err != nil {
+			return err
+		}
+		tlsConf = c
+	}
+	p, err := hypervisor.NewProxmox(hc.URL, hc.Token, tlsConf, hostname)
+	if err != nil {
+		return err
+	}
+	if err := hypervisor.RegisterMetrics(meter, p); err != nil {
+		return err
+	}
+	p.Start(ctx, hc.PollInterval)
+	hypervisor.StartInventory(ctx, p, serverURL, agentKey, hostname)
+	return nil
 }
