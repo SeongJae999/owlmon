@@ -59,7 +59,7 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 		Status: statusHandler, Checker: checker, History: appCtx.HistoryStore,
 		Insights: appCtx.LogInsightStore, SNMP: appCtx.SNMPDeviceStore,
 		Synthetic: appCtx.SyntheticStore, SyntheticChecker: appCtx.SyntheticChecker,
-		DPM: appCtx.DPMStore, DPMPoller: appCtx.DPMPoller,
+		DPM: appCtx.DPMStore, DPMPoller: appCtx.DPMPoller, Logs: appCtx.LogStore,
 	}
 	if appCtx.LogInsightWorker != nil {
 		chatDeps.Health = appCtx.LogInsightWorker.Health

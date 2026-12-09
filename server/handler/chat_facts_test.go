@@ -15,6 +15,7 @@ import (
 	"github.com/seongJae/owlmon/server/alert"
 	"github.com/seongJae/owlmon/server/anomaly"
 	"github.com/seongJae/owlmon/server/db"
+	"github.com/seongJae/owlmon/server/llm"
 	"github.com/seongJae/owlmon/server/loginsight"
 	"github.com/seongJae/owlmon/server/ssl"
 )
@@ -650,5 +651,152 @@ func TestSmalltalkAnsweredByAIWithoutNote(t *testing.T) {
 	h := chatHandler(t, general, &chatStub{reply: `{"route":"smalltalk"}`})
 	if _, reply := postChat(t, h, user("안녕")); reply != general.reply || len(general.user) != 1 {
 		t.Errorf("reply=%q general=%d", reply, len(general.user))
+	}
+}
+
+func TestDiskDetailConversation(t *testing.T) {
+	d := chatDeps(t, anomaly.DiskPrediction{Host: "db-01", Mountpoint: "/data", Current: 88, DaysLeft: 3, R2: 0.9})
+	q1 := "db-01는 왜 디스크가 88프로나 되는거야?"
+	for _, c := range []struct{ q, prev string }{
+		{q1, ""},
+		{"뭐가 제일 많이 차지해?", q1},
+		{"아니 db-01 디스크에서 /data에서 뭐가 가장 용량을 많이 차지해? 리더보드로 정리해줘", "뭐가 제일 많이 차지해?"},
+	} {
+		got := d.answer(context.Background(), routeDiskInfo, c.q, c.prev, chatNow)
+		for _, want := range []string{"db-01 디스크 사용률", "- /data: 88%", "약 3일 후", "수집하지 않아", "du -xh --max-depth=1 /data ", "journalctl --disk-usage", "lsof +L1"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%q: %q 없음:\n%s", c.q, want, got)
+			}
+		}
+		if strings.Contains(got, "web-01") || !reChatDataAnswer.MatchString(got) {
+			t.Errorf("%q: 다른 서버가 섞이거나 표식 없음:\n%s", c.q, got)
+		}
+	}
+}
+
+func TestDiskDetailWithoutHostAsksWhich(t *testing.T) {
+	got := chatDeps(t).answer(context.Background(), routeDiskInfo, "뭐가 제일 많이 차지해?", "", chatNow)
+	if !strings.Contains(got, "서버 이름을 알려 주세요") || !strings.Contains(got, "db-01 /data: 88%") || strings.Contains(got, "du -xh") {
+		t.Errorf("서버를 못 찾으면 디스크가 찬 서버를 보여 주고 물어야 한다:\n%s", got)
+	}
+}
+
+func TestDiskDetailUnsafeMountNotInCommand(t *testing.T) {
+	snap := fleetSnapshot{Disk: map[string]map[string]float64{"h": {"/x;rm -rf /": 90}}}
+	got := renderChatDiskDetail("H", "h", snap, nil, chatNow)
+	if strings.Contains(got, "max-depth=1 /x") || !strings.Contains(got, "<마운트 경로>") {
+		t.Errorf("셸 글자가 든 마운트가 명령에 들어감:\n%s", got)
+	}
+}
+
+func TestUsageWithHostNameShowsThatHost(t *testing.T) {
+	d := chatDeps(t)
+	got := d.answer(context.Background(), routeUsage, "db-01에서 디스크 제일 많이 쓰는 거 순위로 보여줘", "", chatNow)
+	if !strings.Contains(got, "db-01: CPU") || strings.Contains(got, "web-01") {
+		t.Errorf("서버 이름이 있으면 그 서버 수치여야 한다:\n%s", got)
+	}
+	if got := d.answer(context.Background(), routeUsage, "디스크 많이 쓰는 서버 어디야?", "db-01 어때?", chatNow); !strings.Contains(got, "web-01") {
+		t.Errorf("이름이 없으면 직전 질문과 무관하게 순위여야 한다:\n%s", got)
+	}
+}
+
+// toolStub은 정해 둔 답을 차례로 돌려준다. 다 쓰면 마지막 답을 되풀이한다
+type toolStub struct {
+	replies []llm.ChatMsg
+	err     error
+	tools   [][]any
+	msgs    [][]llm.ChatMsg
+}
+
+func (s *toolStub) Name() string { return "ollama:stub" }
+func (s *toolStub) ChatTools(_ context.Context, msgs []llm.ChatMsg, tools []any) (llm.ChatMsg, error) {
+	s.msgs, s.tools = append(s.msgs, msgs), append(s.tools, tools)
+	if s.err != nil {
+		return llm.ChatMsg{}, s.err
+	}
+	return s.replies[min(len(s.tools), len(s.replies))-1], nil
+}
+
+func callTool(name string, args map[string]any) llm.ChatMsg {
+	var c llm.ToolCall
+	c.Function.Name, c.Function.Arguments = name, args
+	return llm.ChatMsg{Role: "assistant", ToolCalls: []llm.ToolCall{c}}
+}
+
+func TestToolAnswerUsesToolResult(t *testing.T) {
+	d := chatDeps(t)
+	stub := &toolStub{replies: []llm.ChatMsg{callTool("host_metrics", map[string]any{"host": "DB-01"}), {Content: "db-01의 /data는 88%입니다."}}}
+	var progress []string
+	got, calls, err := d.toolAnswer(context.Background(), stub, "db-01 어때?", "", "11월 9일 14:30 기준 · 표", chatNow, func(s string) { progress = append(progress, s) })
+	if err != nil || !strings.Contains(got, "88%") || !reChatDataAnswer.MatchString(got) {
+		t.Fatalf("err=%v got=%q", err, got)
+	}
+	if len(calls) != 1 || calls[0] != "host_metrics(DB-01)" || len(progress) != 1 || progress[0] != "db-01 상태 확인 중…" {
+		t.Errorf("calls=%v progress=%v", calls, progress)
+	}
+	if res := stub.msgs[1][len(stub.msgs[1])-1]; res.Role != "tool" || !strings.Contains(res.Content, "/data: 88%") {
+		t.Errorf("도구 결과가 모델에 안 감: %+v", res)
+	}
+}
+
+func TestToolAnswerStopsAtLimit(t *testing.T) {
+	stub := &toolStub{replies: []llm.ChatMsg{callTool("fleet_status", nil)}}
+	_, calls, err := chatDeps(t).toolAnswer(context.Background(), stub, "q", "", "표", chatNow, nil)
+	if err == nil || len(calls) != chatToolLimit || stub.tools[chatToolLimit] != nil || len(stub.tools) != chatToolLimit+1 {
+		t.Errorf("한도 뒤에는 도구 없이 한 번 더 묻고 그래도 부르면 실패여야 한다: err=%v calls=%v 요청=%d", err, calls, len(stub.tools))
+	}
+}
+
+func TestToolRejectsUnknownHost(t *testing.T) {
+	_, res := chatDeps(t).runTool(context.Background(), "host_metrics", map[string]any{"host": "evil; rm"}, chatNow)
+	if !strings.HasPrefix(res, "거부:") || strings.Contains(res, "CPU") {
+		t.Errorf("없는 서버를 조회함: %s", res)
+	}
+	if _, res := chatDeps(t).runTool(context.Background(), "delete_disk", nil, chatNow); !strings.HasPrefix(res, "거부:") {
+		t.Errorf("없는 도구를 실행함: %s", res)
+	}
+}
+
+func TestToolAnswerRejectsUnknownNumbers(t *testing.T) {
+	stub := &toolStub{replies: []llm.ChatMsg{{Content: "db-01 디스크는 97%입니다."}}}
+	if _, _, err := chatDeps(t).toolAnswer(context.Background(), stub, "q", "", "11월 9일 14:30 기준 · db-01 /data: 88%", chatNow, nil); err == nil {
+		t.Error("조회 결과에 없는 숫자를 통과시킴")
+	}
+	if _, ok := chatNumbersOK("1. db-01 88% (14:30)", "db-01 /data 88.4% 14:30"); !ok {
+		t.Error("번호 목록·반올림 값을 탈락시킴")
+	}
+}
+
+func TestToolsOnlyForLocalOllama(t *testing.T) {
+	t.Setenv("OWLMON_CHAT_TOOLS", "true")
+	if NewLLMHandler(&llm.OpenAIProvider{}, nil, nil).tools != nil {
+		t.Error("외부 provider에 서버 데이터를 보냄")
+	}
+	if NewLLMHandler(&llm.OllamaProvider{}, nil, nil).tools == nil {
+		t.Error("Ollama인데 켜지지 않음")
+	}
+	t.Setenv("OWLMON_CHAT_TOOLS", "")
+	if NewLLMHandler(&llm.OllamaProvider{}, nil, nil).tools != nil {
+		t.Error("기본은 꺼져야 한다")
+	}
+}
+
+func TestToolFailureFallsBackToTable(t *testing.T) {
+	h := chatHandler(t, &chatStub{}, &chatStub{reply: `{"route":"host"}`})
+	h.tools = &toolStub{err: errors.New("Ollama 꺼짐")}
+	_, reply := postChat(t, h, user("db-01 어때?"))
+	if !strings.Contains(reply, "db-01: CPU 10%") {
+		t.Errorf("표 답으로 되돌리지 않음: %q", reply)
+	}
+	h.tools = &toolStub{replies: []llm.ChatMsg{{Content: "db-01 CPU는 10%입니다."}}}
+	if _, reply := postChat(t, h, user("db-01 어때?")); !strings.Contains(reply, "OWL AI가 조회 결과로 쓴 답") {
+		t.Errorf("도구 답이 안 나감: %q", reply)
+	}
+}
+
+func TestUsageWithTwoHostsStaysRanking(t *testing.T) {
+	got := chatDeps(t).answer(context.Background(), routeUsage, "web-01이랑 db-01 중에 어디가 더 바빠?", "", chatNow)
+	if !strings.Contains(got, "web-01") || !strings.Contains(got, "db-01") {
+		t.Errorf("두 서버 비교인데 한 서버만 보여 줌:\n%s", got)
 	}
 }

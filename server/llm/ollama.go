@@ -109,9 +109,21 @@ func (p *OllamaProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	return out, nil
 }
 
-type ollamaMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+type ollamaMessage = ChatMsg
+
+// ChatMsg — /api/chat 메시지. 도구 호출(tools API)에서는 ToolCalls·ToolName을 쓴다.
+type ChatMsg struct {
+	Role      string     `json:"role"`
+	Content   string     `json:"content"`
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	ToolName  string     `json:"tool_name,omitempty"` // role=tool일 때 어떤 도구의 결과인지
+}
+
+type ToolCall struct {
+	Function struct {
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments"`
+	} `json:"function"`
 }
 
 type ollamaRequest struct {
@@ -124,6 +136,7 @@ type ollamaRequest struct {
 	Think   *bool          `json:"think,omitempty"`
 	Format  string         `json:"format,omitempty"`
 	Options map[string]any `json:"options,omitempty"`
+	Tools   []any          `json:"tools,omitempty"`
 }
 
 type ollamaResponse struct {
@@ -151,13 +164,30 @@ func (p *OllamaProvider) Complete(ctx context.Context, systemPrompt, userPrompt 
 		body.Format = "json"
 		body.Options["temperature"] = 0.1
 	}
+	r, err := p.post(ctx, body)
+	return r.Message.Content, err
+}
+
+// ChatTools는 도구 목록을 주고 한 번 묻는다. 답 메시지에 ToolCalls가 있으면 부른 쪽이 실행해 role=tool로 돌려준다.
+// tools가 비면 도구 없이 답만 받는다.
+func (p *OllamaProvider) ChatTools(ctx context.Context, msgs []ChatMsg, tools []any) (ChatMsg, error) {
+	thinkOff := false
+	r, err := p.post(ctx, ollamaRequest{
+		Model: p.model(), Messages: msgs, Think: &thinkOff, Tools: tools,
+		Options: map[string]any{"temperature": 0.2, "num_predict": 800},
+	})
+	return r.Message, err
+}
+
+func (p *OllamaProvider) post(ctx context.Context, body ollamaRequest) (ollamaResponse, error) {
+	var r ollamaResponse
 	b, _ := json.Marshal(body)
 
 	select {
 	case ollamaSlot <- struct{}{}:
 		defer func() { <-ollamaSlot }()
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return r, ctx.Err()
 	}
 
 	httpCtx, cancel := context.WithTimeout(ctx, 60*time.Second) // 자체 호스팅은 느릴 수 있음
@@ -165,29 +195,28 @@ func (p *OllamaProvider) Complete(ctx context.Context, systemPrompt, userPrompt 
 	url := strings.TrimRight(p.URL, "/") + "/api/chat"
 	req, err := http.NewRequestWithContext(httpCtx, "POST", url, bytes.NewReader(b))
 	if err != nil {
-		return "", err
+		return r, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("Ollama 호출 실패 (URL %s): %w", url, err)
+		return r, fmt.Errorf("Ollama 호출 실패 (URL %s): %w", url, err)
 	}
 	defer resp.Body.Close()
 
 	rawBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("Ollama HTTP %d: %s", resp.StatusCode, string(rawBody))
+		return r, fmt.Errorf("Ollama HTTP %d: %s", resp.StatusCode, string(rawBody))
 	}
 
-	var r ollamaResponse
 	if err := json.Unmarshal(rawBody, &r); err != nil {
-		return "", fmt.Errorf("Ollama 응답 파싱 실패: %w", err)
+		return r, fmt.Errorf("Ollama 응답 파싱 실패: %w", err)
 	}
 	if r.Error != "" {
-		return "", fmt.Errorf("Ollama 오류: %s", r.Error)
+		return r, fmt.Errorf("Ollama 오류: %s", r.Error)
 	}
-	return r.Message.Content, nil
+	return r, nil
 }
 
 // Stream은 답을 만들어지는 대로 onDelta에 넘긴다 (챗봇 일반 답변용).

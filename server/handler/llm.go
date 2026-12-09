@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ type LLMHandler struct {
 	provider     llm.Provider
 	router       llm.Provider // nil이면 자유 입력을 분류하지 않는다 (외부 provider에 질문을 보내 분류하지 않기 위함)
 	chat         *ChatDeps
+	tools        ToolChatter // nil이면 표 답만 낸다. 로컬 Ollama + OWLMON_CHAT_TOOLS=true일 때만 켠다
 	cache        *llm.Cache
 	historyStore *db.AlertHistoryStore
 	Settings     *db.SettingStore // nil이면 모델을 바꿔도 재시작하면 환경변수 값으로 돌아간다
@@ -38,6 +40,10 @@ func NewLLMHandler(provider llm.Provider, historyStore *db.AlertHistoryStore, ch
 		r := *op
 		r.JSON = true
 		h.router = &r
+		// GPU 없는 서버는 도구 루프가 너무 느려 기본은 끈다
+		if os.Getenv("OWLMON_CHAT_TOOLS") == "true" {
+			h.tools = op
+		}
 	}
 	return h
 }
@@ -398,7 +404,27 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(strings.TrimSpace(text)+tail, h.provider.Name())
 	default:
-		reply(h.chat.answer(ctx, route, q, prev, time.Now()), "")
+		facts := h.chat.answer(ctx, route, q, prev, time.Now())
+		// 버튼은 AI가 멈춰도 바로 나가야 하고, 조회 실패는 모델에 넘겨 봐야 쓸 사실이 없다
+		if h.tools == nil || isChip || strings.Contains(facts, chatFetchFailed) {
+			reply(facts, "")
+			return
+		}
+		// 스트리밍 3분 안에 표 답으로 되돌릴 여유를 남긴다
+		toolCtx, cancelTools := context.WithTimeout(ctx, limit-20*time.Second)
+		defer cancelTools()
+		var progress func(string)
+		if out != nil {
+			progress = func(s string) { out.send(map[string]any{"progress": s}) }
+		}
+		text, calls, err := h.chat.toolAnswer(toolCtx, h.tools, q, prev, facts, time.Now(), progress)
+		if err != nil {
+			log.Printf("[chat] 도구 답변 실패, 표 답으로 되돌림 (도구 %v): %v", calls, err)
+			reply(facts, "")
+			return
+		}
+		log.Printf("[chat] 도구 답변 (도구 %v)", calls)
+		reply(text, h.tools.Name())
 	}
 }
 

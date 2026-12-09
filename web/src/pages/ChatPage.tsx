@@ -27,6 +27,7 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [waiting, setWaiting] = useState(false) // Ollama가 다른 분석을 처리 중
+  const [progress, setProgress] = useState<string | null>(null) // AI가 도구로 조회 중인 내용
   const [error, setError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -60,9 +61,11 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
     try {
       await streamChat(next, {
         wait: () => setWaiting(true),
+        progress: setProgress,
         delta: d => {
           got += d
           setWaiting(false)
+          setProgress(null)
           setMessages([...next, { role: 'assistant', content: got }])
         },
       })
@@ -72,6 +75,7 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
     } finally {
       setLoading(false)
       setWaiting(false)
+      setProgress(null)
     }
   }
 
@@ -163,6 +167,7 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
                     <span className="w-1.5 h-1.5 rounded-full bg-base-500 animate-pulse" style={{ animationDelay: '300ms' }} />
                   </div>
                   {waiting && <p className="mt-1.5 text-xs text-base-400">다른 AI 분석이 끝나길 기다리는 중입니다…</p>}
+                  {progress && <p className="mt-1.5 text-xs text-base-400">{progress}</p>}
                 </div>
               </div>
             </div>

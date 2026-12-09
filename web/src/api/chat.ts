@@ -15,7 +15,7 @@ export class ChatError extends Error {}
  */
 export async function streamChat(
   messages: ChatMessage[],
-  on: { wait: () => void; delta: (text: string) => void },
+  on: { wait: () => void; delta: (text: string) => void; progress?: (text: string) => void },
 ): Promise<string> {
   const token = getToken()
   let res: Response
@@ -60,9 +60,10 @@ export async function streamChat(
       const line = buf.slice(0, i).trim()
       buf = buf.slice(i + 1)
       if (!line) continue
-      const ev = JSON.parse(line) as { wait?: boolean; delta?: string; done?: boolean; model?: string; error?: string }
+      const ev = JSON.parse(line) as { wait?: boolean; delta?: string; progress?: string; done?: boolean; model?: string; error?: string }
       if (ev.error) throw new ChatError(ev.error)
       if (ev.wait) on.wait()
+      if (ev.progress) on.progress?.(ev.progress) // 도구 조회 중 — 예: "nserver 디스크 예측 확인 중…"
       if (ev.delta) on.delta(ev.delta)
       if (ev.done) return ev.model ?? ''
     }

@@ -29,6 +29,7 @@ const (
 	routeHost     = "host"
 	routeUsage    = "usage"
 	routeDisk     = "disk_forecast"
+	routeDiskInfo = "disk_detail" // 한 서버 디스크 안에서 무엇이 차지하는지 — 폴더·파일별 크기는 수집하지 않는다
 	routeSSL      = "ssl"
 	routeHistory  = "alert_history"
 	routeInsights = "insights"
@@ -44,7 +45,7 @@ const (
 )
 
 var validRoutes = map[string]bool{
-	routeOverview: true, routeHost: true, routeUsage: true, routeDisk: true, routeSSL: true,
+	routeOverview: true, routeHost: true, routeUsage: true, routeDisk: true, routeDiskInfo: true, routeSSL: true,
 	routeHistory: true, routeInsights: true, routeAction: true, routeNone: true, routeSmall: true,
 }
 
@@ -113,6 +114,7 @@ type ChatDeps struct {
 	SyntheticChecker *synthetic.Checker
 	DPM              *db.DPMStore
 	DPMPoller        *dpm.Poller
+	Logs             *db.LogStore // 도구 답변(recent_logs, disk_writers)용. nil이면 그 도구는 꺼져 있다고 답한다
 }
 
 // 호스트·마운트는 인증 없는 수집 경로에서 오는 값이라 줄을 위조하거나 서식을 깨지 못하게 한다
@@ -297,7 +299,7 @@ func (d *ChatDeps) answer(ctx context.Context, route, q, prev string, now time.T
 	host := ""
 	if _, isChip := chipRoutes[strings.TrimSpace(q)]; !isChip {
 		host = chatFindHost(q, snap.hosts())
-		if host == "" && route == routeHost {
+		if host == "" && (route == routeHost || route == routeDiskInfo) {
 			host = chatFindHost(prev, snap.hosts())
 		}
 	}
@@ -316,7 +318,7 @@ func (d *ChatDeps) answer(ctx context.Context, route, q, prev string, now time.T
 	}
 
 	switch route {
-	case routeHost, routeOverview, routeUsage, routeDisk:
+	case routeHost, routeOverview, routeUsage, routeDisk, routeDiskInfo:
 		if snap.Failed {
 			return failed
 		}
@@ -344,7 +346,16 @@ func (d *ChatDeps) answer(ctx context.Context, route, q, prev string, now time.T
 		}
 		return withNote(renderChatOverview(head, snap, others, high, now), note)
 	case routeUsage:
+		// 순위 질문이어도 서버 하나를 말했으면 그 서버 수치를 원한 것이다. 둘 이상이면 비교라 순위를 보여 준다
+		if host != "" && chatFindHost(strings.ReplaceAll(strings.ToLower(q), strings.ToLower(host), ""), snap.hosts()) == "" {
+			return withNote(renderChatHost(head, host, snap, now), note)
+		}
 		return withNote(renderChatUsage(head, q, snap), note)
+	case routeDiskInfo:
+		if host == "" {
+			return withNote(renderChatUsage(head, "디스크", snap), "어느 서버 디스크인지 서버 이름을 알려 주세요.")
+		}
+		return renderChatDiskDetail(head, host, snap, d.Checker.Predictor.GetPredictions(), now)
 	case routeDisk:
 		return renderChatDisk(head, d.Checker.Predictor.GetPredictions(), snap, host)
 	case routeSSL:
@@ -806,6 +817,46 @@ func renderChatDisk(head string, preds []anomaly.DiskPrediction, snap fleetSnaps
 	return joinChat(first, body, strings.Join(rest, " · "), footer)
 }
 
+// 명령에 그대로 붙여 넣으므로 셸에서 특별한 뜻이 있는 글자가 든 마운트는 쓰지 않는다
+var reChatSafeMount = regexp.MustCompile(`^/[A-Za-z0-9._/-]{0,63}$`)
+
+func renderChatDiskDetail(head, host string, snap fleetSnapshot, preds []anomaly.DiskPrediction, now time.Time) string {
+	mounts := make([]string, 0, len(snap.Disk[host]))
+	for m := range snap.Disk[host] {
+		mounts = append(mounts, m)
+	}
+	sort.Slice(mounts, func(i, j int) bool { return snap.Disk[host][mounts[i]] > snap.Disk[host][mounts[j]] })
+	target := "<마운트 경로>"
+	for _, m := range mounts {
+		if reChatSafeMount.MatchString(m) {
+			target = m
+			break
+		}
+	}
+	guide := joinChat(
+		"OWLmon은 마운트별 사용률만 수집하고 폴더·파일별 사용량은 수집하지 않아 무엇이 차지하는지는 알 수 없습니다. 그 서버에서 아래 명령으로 직접 확인하세요 (조회만 하는 명령입니다).",
+		"- 큰 폴더 순서: `sudo du -xh --max-depth=1 "+target+" 2>/dev/null | sort -h | tail -15`\n"+
+			"- 로그(journal)가 쓰는 용량: `sudo journalctl --disk-usage`\n"+
+			"- 지웠지만 아직 열려 있어 공간을 차지하는 파일: `sudo lsof +L1`",
+		"지우거나 정리하기 전에는 설치 업체나 담당자와 상의하세요.",
+	)
+	if snap.Down[host] || len(mounts) == 0 {
+		return joinChat(renderChatHost(head, host, snap, now), guide)
+	}
+	lines := make([]string, 0, len(mounts))
+	for _, m := range mounts {
+		lines = append(lines, fmt.Sprintf("- %s: %.0f%%", chatLabel(m), snap.Disk[host][m]))
+	}
+	// 예측 답의 머리말은 빼고 본문만 붙인다
+	forecast := strings.TrimPrefix(renderChatDisk(head, preds, snap, host), head+" · ")
+	return joinChat(
+		fmt.Sprintf("%s · %s 디스크 사용률 (마운트별)", head, chatLabel(host)),
+		strings.Join(capLines(lines), "\n"),
+		"**가득 차는 시점**\n"+forecast,
+		guide,
+	)
+}
+
 func renderChatSSL(head string, certs []ssl.CertInfo, now time.Time) string {
 	footer := "6시간마다 점검합니다. 자세히 보기: '장비 → 웹사이트' 메뉴"
 	if len(certs) == 0 {
@@ -1051,4 +1102,205 @@ func renderChatInsights(head string, items []loginsight.Insight, host string, he
 		secNote = "보안 항목의 실제 침해 여부는 이 결과만으로 판단할 수 없습니다."
 	}
 	return joinChat(first, body, stale, secNote, footer)
+}
+
+// ── 도구 답변 (절충형): 분류된 표 답을 기본 사실로 주고, 모자라면 모델이 읽기 전용 도구를 더 부른다 ──
+
+// ToolChatter — 도구 호출을 지원하는 로컬 모델 (지금은 Ollama만). 외부 provider는 서버 데이터가 밖으로 나가 쓰지 않는다
+type ToolChatter interface {
+	ChatTools(ctx context.Context, msgs []llm.ChatMsg, tools []any) (llm.ChatMsg, error)
+	Name() string
+}
+
+const chatToolLimit = 3
+
+func chatToolSpec(name, desc string, params ...[3]string) any {
+	props := map[string]any{}
+	var required []string
+	for _, p := range params {
+		props[p[0]] = map[string]any{"type": "string", "description": p[1]}
+		if p[2] == "required" {
+			required = append(required, p[0])
+		}
+	}
+	return map[string]any{"type": "function", "function": map[string]any{
+		"name": name, "description": desc,
+		"parameters": map[string]any{"type": "object", "properties": props, "required": required},
+	}}
+}
+
+var (
+	toolHost    = [3]string{"host", "서버 이름 (조회 결과에 나온 이름 그대로)", "required"}
+	toolHostOpt = [3]string{"host", "서버 이름. 비우면 전체 서버", ""}
+	toolPeriod  = [3]string{"period", "기간. 예: 어제, 지난주, 최근 3일, 11월 3일. 비우면 최근 24시간", ""}
+	chatTools   = []any{
+		chatToolSpec("fleet_status", "전체 서버의 지금 상태: 응답 없는 서버, 경고, 장비·서비스 문제 요약"),
+		chatToolSpec("host_metrics", "서버 하나의 지금 CPU·메모리·디스크(마운트별) 사용률과 경고", toolHost),
+		chatToolSpec("disk_forecast", "디스크가 언제 95%에 도달할지 추세 예측", toolHostOpt),
+		chatToolSpec("recent_logs", "수집된 원본 로그 최근 20줄", toolHostOpt,
+			[3]string{"level", "로그 수준. ERROR, WARN, INFO 중 하나. 비우면 전체", ""}, toolPeriod),
+		chatToolSpec("log_insights", "AI 로그 분석이 찾은 문제(해킹 시도, 백업 실패 등)", toolHostOpt),
+		chatToolSpec("alert_history", "과거 기간에 보낸 알림 기록과 건수", toolPeriod, toolHostOpt),
+		chatToolSpec("disk_writers", "최근 24시간 디스크가 급증했을 때 기록된 쓰기 많은 프로세스", toolHost),
+	}
+	chatToolLabels = map[string]string{
+		"fleet_status": "전체 서버 상태", "host_metrics": "상태", "disk_forecast": "디스크 예측", "recent_logs": "로그",
+		"log_insights": "AI 로그 분석 결과", "alert_history": "알림 기록", "disk_writers": "디스크 쓰기 기록",
+	}
+	reChatLogLevel = regexp.MustCompile(`^(?i:error|warn|warning|info|debug|fatal|critical)$`)
+)
+
+func toolArg(args map[string]any, k string) string {
+	v, _ := args[k].(string)
+	return strings.TrimSpace(v)
+}
+
+// runTool은 기존 답 함수를 그대로 부른다. host는 실제 서버 목록에 있는 이름만 받는다
+func (d *ChatDeps) runTool(ctx context.Context, name string, args map[string]any, now time.Time) (label, result string) {
+	head := chatHeader(now.In(chatKST))
+	host := toolArg(args, "host")
+	if host != "" {
+		canon := ""
+		for _, h := range d.Status.snapshot().hosts() {
+			if strings.EqualFold(h, host) {
+				canon = h
+			}
+		}
+		if canon == "" {
+			return "서버 이름 확인", "거부: " + chatLabel(host) + " 서버는 목록에 없습니다. 조회 결과에 나온 서버 이름만 쓰세요."
+		}
+		host = canon
+	}
+	label = chatToolLabels[name]
+	if host != "" && name != "fleet_status" {
+		label = chatLabel(host) + " " + label
+	}
+	label += " 확인 중…"
+	needHost := func() bool { return host == "" && (name == "host_metrics" || name == "disk_writers") }
+	if needHost() {
+		return label, "거부: host가 필요합니다."
+	}
+	period := chatCut(toolArg(args, "period"), 40)
+	switch name {
+	case "fleet_status":
+		return label, d.answer(ctx, routeOverview, "", "", now)
+	case "host_metrics":
+		return label, d.answer(ctx, routeHost, host, "", now)
+	case "disk_forecast":
+		return label, d.answer(ctx, routeDisk, host, "", now)
+	case "log_insights":
+		return label, d.answer(ctx, routeInsights, host, "", now)
+	case "alert_history":
+		return label, d.answer(ctx, routeHistory, strings.TrimSpace(period+" "+host), "", now)
+	case "recent_logs":
+		return label, d.recentLogs(ctx, head, host, toolArg(args, "level"), period, now.In(chatKST))
+	case "disk_writers":
+		if d.Logs == nil {
+			return label, head + " · 로그 수집이 꺼져 있어 디스크 쓰기 기록이 없습니다."
+		}
+		line, err := d.Logs.LatestLine(ctx, host, "disk-watch", now.Add(-24*time.Hour))
+		if err != nil {
+			log.Printf("[chat] 디스크 쓰기 기록 조회 실패: %v", err)
+			return label, head + " · " + chatFetchFailed
+		}
+		if line == "" {
+			return label, head + " · " + chatLabel(host) + ": 최근 24시간 디스크 급증 기록이 없습니다. 에이전트는 10분 사이 1%p 이상 오를 때만 쓰기가 많은 프로세스를 기록합니다."
+		}
+		return label, head + " · " + chatLabel(host) + " 최근 디스크 급증 기록: " + chatCut(line, 300)
+	}
+	return "도구 확인", "거부: 없는 도구입니다."
+}
+
+func (d *ChatDeps) recentLogs(ctx context.Context, head, host, level, period string, now time.Time) string {
+	if d.Logs == nil {
+		return head + " · 로그 수집이 꺼져 있어 조회할 수 없습니다."
+	}
+	p, found, unsupported := chatParsePeriod(period, now)
+	if !found || unsupported {
+		p = chatPeriod{now.Add(-24 * time.Hour), now, "최근 24시간"}
+	}
+	if !reChatLogLevel.MatchString(level) {
+		level = ""
+	}
+	res, err := d.Logs.Search(ctx, db.LogSearchParams{Host: host, Level: strings.ToUpper(level), From: p.from, To: p.to, Limit: 20})
+	if err != nil {
+		log.Printf("[chat] 로그 조회 실패: %v", err)
+		return head + " · " + chatFetchFailed
+	}
+	scope := "전체 서버"
+	if host != "" {
+		scope = chatLabel(host)
+	}
+	lines := []string{fmt.Sprintf("%s · %s %s 로그 %d건 (최근 %d줄)", head, scope, p.label, res.Total, len(res.Records))}
+	for _, r := range res.Records {
+		lines = append(lines, fmt.Sprintf("- %s %s %s: %s", r.Timestamp.In(chatKST).Format("01-02 15:04"), chatLabel(r.Host), chatCut(r.Level, 10), chatCut(r.Line, 200)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+var reChatNumber = regexp.MustCompile(`\d+(?:\.\d+)?`)
+var reChatListNo = regexp.MustCompile(`(?m)^\s*\d+\.\s`)
+
+// chatNumbersOK는 답의 숫자가 모두 조회 결과에 있는지 본다. 반올림한 값(88.4 → 88)까지는 허용한다
+func chatNumbersOK(answer, sources string) (bad string, ok bool) {
+	have := map[float64]bool{}
+	for _, m := range reChatNumber.FindAllString(sources, -1) {
+		v, _ := strconv.ParseFloat(m, 64)
+		have[v] = true
+		have[float64(int64(v+0.5))] = true
+	}
+	for _, m := range reChatNumber.FindAllString(reChatListNo.ReplaceAllString(answer, ""), -1) {
+		if v, _ := strconv.ParseFloat(m, 64); !have[v] {
+			return m, false
+		}
+	}
+	return "", true
+}
+
+// toolAnswer는 실패·시간 초과·수치 검사 탈락이면 err를 돌려준다. 그때 부른 쪽은 facts(표 답)를 그대로 낸다
+func (d *ChatDeps) toolAnswer(ctx context.Context, tc ToolChatter, q, prev, facts string, now time.Time, progress func(string)) (answer string, calls []string, err error) {
+	user := "[질문] " + cleanTurn(q, 500) + "\n\n[기본 사실]\n" + facts
+	if prev != "" {
+		user = "[직전 질문] " + cleanTurn(prev, 500) + "\n" + user
+	}
+	msgs := []llm.ChatMsg{{Role: "system", Content: llm.SystemPromptChatTools}, {Role: "user", Content: user}}
+	sources := facts + "\n" + q // 질문의 기준값(예: 80% 넘는)을 되풀이하는 것은 지어낸 숫자가 아니다
+	for {
+		tools := chatTools
+		if len(calls) >= chatToolLimit {
+			tools = nil // 한도를 다 쓰면 도구 없이 답만 받는다
+		}
+		m, err := tc.ChatTools(ctx, msgs, tools)
+		if err != nil {
+			return "", calls, err
+		}
+		if len(m.ToolCalls) == 0 {
+			text := strings.TrimSpace(m.Content)
+			if text == "" {
+				return "", calls, fmt.Errorf("빈 답")
+			}
+			if bad, ok := chatNumbersOK(text, sources); !ok {
+				return "", calls, fmt.Errorf("수치 검사 탈락: %s", bad)
+			}
+			return chatHeader(now.In(chatKST)) + " · OWL AI가 조회 결과로 쓴 답입니다\n\n" + text, calls, nil
+		}
+		if tools == nil {
+			return "", calls, fmt.Errorf("도구 한도(%d회)를 넘겨 부름", chatToolLimit)
+		}
+		msgs = append(msgs, llm.ChatMsg{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
+		for _, c := range m.ToolCalls {
+			name := c.Function.Name
+			result := "거부: 도구 호출 한도(" + strconv.Itoa(chatToolLimit) + "회)를 넘었습니다. 지금까지의 결과로 답하세요."
+			if len(calls) < chatToolLimit {
+				var label string
+				label, result = d.runTool(ctx, name, c.Function.Arguments, now)
+				calls = append(calls, name+"("+chatCut(toolArg(c.Function.Arguments, "host"), 64)+")")
+				if progress != nil {
+					progress(label)
+				}
+				sources += "\n" + result
+			}
+			msgs = append(msgs, llm.ChatMsg{Role: "tool", ToolName: name, Content: result})
+		}
+	}
 }
