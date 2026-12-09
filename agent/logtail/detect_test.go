@@ -58,6 +58,9 @@ func TestDetectLevel(t *testing.T) {
 		{"디스크 가득", "queue write failed: [Errno 28] No space left on device: '/var/spool/app/q-24750.tmp'", "WARN"},
 		{"Apache 포트 사용 중", "(98)Address in use: AH00072: make_sock: could not bind to address 0.0.0.0:80", "WARN"},
 		{"Redis OOM", "OOM command not allowed when used memory > 'maxmemory'.", "WARN"},
+		{"Apache child segfault", "[Mon Nov 30 08:04:03.454502 2026] [core:notice] [pid 1:tid 1] AH00052: child pid 10 exit signal Segmentation fault (11)", "WARN"},
+		{"Redis AOF corrupt", "1:M 30 Nov 2026 08:05:35.460 # Unexpected end of file reading the append only file appendonly.aof.1.incr.aof.", "WARN"},
+		{"JDBC refused", "org.postgresql.util.PSQLException: Connection to db:5432 refused. Check that the hostname and port are correct and that the postmaster is accepting TCP/IP connections.", "WARN"},
 		{"PG 정상 종료", "2026-11-26 02:37:53.974 UTC [46] LOG:  database system is shut down", ""},
 		{"sshd Accepted password", "Accepted password for will from 10.0.0.5 port 52144 ssh2", ""},
 

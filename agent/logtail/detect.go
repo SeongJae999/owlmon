@@ -56,6 +56,7 @@ var warnPhrases = []string{
 	"No space left on device", "Address already in use", "Address in use",
 	"deadlock detected", "crash recovery", "not properly shut down", "archive command failed",
 	"OOM command not allowed", "Out of memory",
+	"Segmentation fault", "reading the append only file", "accepting TCP/IP connections", // Apache notice·Redis AOF 손상·JDBC 연결 거부
 }
 
 func reportable(level string) bool { return levelRank[level] >= levelRank["WARN"] }
