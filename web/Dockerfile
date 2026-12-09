@@ -16,7 +16,7 @@ COPY . .
 RUN npm run build
 
 # ─── 2단계: 정적 서빙 ───────────────────────────────────
-FROM nginx:1.27-alpine
+FROM nginx:1.30.7-alpine
 
 # 한국 시간대
 RUN apk add --no-cache tzdata openssl
