@@ -35,6 +35,11 @@ type Provider interface {
 	Name() string
 }
 
+// Streamer — 답을 만들어지는 대로 넘길 수 있는 provider (지금은 Ollama만).
+type Streamer interface {
+	Stream(ctx context.Context, systemPrompt, userPrompt string, onWait func(), onDelta func(string)) error
+}
+
 // NewProvider는 환경변수 OWLMON_LLM_PROVIDER 기반으로 provider를 반환한다.
 // 미설정 또는 "disabled"면 nil을 반환 (LLM 기능 비활성).
 func NewProvider() Provider {

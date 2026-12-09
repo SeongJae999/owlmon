@@ -315,10 +315,27 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// nginx 60초에 앞서 끝내야 준비된 답변이 504로 버려지지 않는다
-	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+	// 스트리밍(Accept: application/x-ndjson)은 줄마다 보내 nginx 60초 제한이 줄 사이에만 걸린다
+	var out *ndjsonWriter
+	if strings.Contains(r.Header.Get("Accept"), "application/x-ndjson") {
+		out = &ndjsonWriter{w: w, rc: http.NewResponseController(w)}
+	}
+	// 한꺼번에 받을 때는 nginx 60초에 앞서 끝내야 준비된 답변이 504로 버려지지 않는다
+	limit := 55 * time.Second
+	if out != nil {
+		limit = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	start := time.Now()
+	reply := func(text, model string) {
+		if out != nil {
+			out.send(map[string]any{"delta": text})
+			out.send(map[string]any{"done": true, "model": model})
+			return
+		}
+		writeJSONLLM(w, map[string]interface{}{"reply": text, "model": model})
+	}
 
 	q := strings.TrimSpace(last.Content)
 	prev := ""
@@ -336,7 +353,7 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 			got, err := classifyRoute(ctx, h.router, prev, q)
 			if err != nil {
 				log.Printf("[chat] user=%s 분류 실패: %v", auth.UsernameFromContext(r.Context()), err)
-				writeJSONLLM(w, map[string]interface{}{"reply": chatRouterFailReply, "model": ""})
+				reply(chatRouterFailReply, "")
 				return
 			}
 			route = got
@@ -346,24 +363,60 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		route = routeNone
 	}
 
-	var reply, model string
+	defer func() {
+		log.Printf("[chat] user=%s route=%s stream=%t ms=%d", auth.UsernameFromContext(r.Context()), route, out != nil, time.Since(start).Milliseconds())
+	}()
 	switch route {
 	case routeAction:
-		reply = chatActionReply
+		reply(chatActionReply, "")
 	case routeNone:
+		// 일반 설명은 실제 상태를 본 답으로 오해하지 않게 표시한다
+		tail := "\n\n" + chatGeneralNote
+		if st, ok := h.provider.(llm.Streamer); ok && out != nil {
+			err := st.Stream(ctx, llm.SystemPromptChat, h.generalPrompt(req.Messages),
+				func() { out.send(map[string]any{"wait": true}) },
+				func(d string) { out.send(map[string]any{"delta": d}) })
+			if err != nil {
+				log.Printf("[chat] 스트리밍 실패: %v", err)
+				out.send(map[string]any{"error": "AI 응답이 중간에 끊겼습니다. 잠시 후 다시 시도하세요."})
+				return
+			}
+			reply(tail, h.provider.Name())
+			return
+		}
 		text, err := h.provider.Complete(ctx, llm.SystemPromptChat, h.generalPrompt(req.Messages))
 		if err != nil {
+			if out != nil {
+				out.send(map[string]any{"error": "AI 응답을 받지 못했습니다. 잠시 후 다시 시도하세요."})
+				return
+			}
 			respondError(w, http.StatusBadGateway, "AI 호출 실패", err)
 			return
 		}
-		reply = strings.TrimSpace(text) + "\n\n" + chatGeneralNote
-		model = h.provider.Name()
+		reply(strings.TrimSpace(text)+tail, h.provider.Name())
 	default:
-		reply = h.chat.answer(ctx, route, q, prev, time.Now())
+		reply(h.chat.answer(ctx, route, q, prev, time.Now()), "")
 	}
+}
 
-	log.Printf("[chat] user=%s route=%s ms=%d", auth.UsernameFromContext(r.Context()), route, time.Since(start).Milliseconds())
-	writeJSONLLM(w, map[string]interface{}{"reply": reply, "model": model})
+// ndjsonWriter — 챗봇 스트리밍 응답. 한 줄에 JSON 하나: {"wait":true} | {"delta":"..."} | {"done":true,"model":"..."} | {"error":"..."}
+type ndjsonWriter struct {
+	w       http.ResponseWriter
+	rc      *http.ResponseController
+	started bool
+}
+
+func (n *ndjsonWriter) send(v map[string]any) {
+	if !n.started {
+		h := n.w.Header()
+		h.Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("X-Accel-Buffering", "no") // nginx가 모아 두지 않고 바로 넘기게
+		n.started = true
+	}
+	b, _ := json.Marshal(v)
+	n.w.Write(append(b, '\n'))
+	n.rc.Flush()
 }
 
 // 지난 데이터 답변을 일반 대화에 다시 넣으면 묻지 않은 서버 얘기가 섞이고, 외부 provider로 수치가 나간다

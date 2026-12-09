@@ -598,3 +598,49 @@ func TestCleanTurnCutsOnRuneBoundary(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+type streamStub struct{ chatStub }
+
+func (s *streamStub) Stream(_ context.Context, _, user string, onWait func(), onDelta func(string)) error {
+	s.user = append(s.user, user)
+	onWait()
+	for _, d := range []string{"첫 ", "답변"} {
+		onDelta(d)
+	}
+	return s.err
+}
+
+func TestChatStreamsGeneralAnswer(t *testing.T) {
+	general := &streamStub{}
+	h := chatHandler(t, &general.chatStub, &chatStub{reply: `{"route":"none"}`})
+	h.provider = general
+	body, _ := json.Marshal(map[string]any{"messages": []chatMessage{user("SNMP가 뭐야?")}})
+	req := httptest.NewRequest("POST", "/api/chat", bytes.NewReader(body))
+	req.Header.Set("Accept", "application/x-ndjson")
+	w := httptest.NewRecorder()
+	h.Chat(w, req)
+
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/x-ndjson") || w.Header().Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("헤더: %q %q", ct, w.Header().Get("X-Accel-Buffering"))
+	}
+	var text string
+	var waited, done bool
+	for _, line := range strings.Split(strings.TrimSpace(w.Body.String()), "\n") {
+		var ev struct {
+			Wait  bool   `json:"wait"`
+			Delta string `json:"delta"`
+			Done  bool   `json:"done"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("줄 파싱 실패 %q: %v", line, err)
+		}
+		waited, done, text = waited || ev.Wait, done || ev.Done, text+ev.Delta
+		if ev.Error != "" {
+			t.Fatalf("오류 이벤트: %s", ev.Error)
+		}
+	}
+	if !waited || !done || text != "첫 답변\n\n"+chatGeneralNote {
+		t.Errorf("waited=%t done=%t text=%q", waited, done, text)
+	}
+}

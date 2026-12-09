@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { sendChat, type ChatMessage } from '../api/chat'
+import { streamChat, ChatError, type ChatMessage } from '../api/chat'
 import { getLLMStatus } from '../api/llm'
 import { useQuery } from '@tanstack/react-query'
 import Markdown from '../components/Markdown'
@@ -26,6 +26,7 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
   })
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const [waiting, setWaiting] = useState(false) // Ollama가 다른 분석을 처리 중
   const [error, setError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -44,7 +45,8 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
   }, [messages])
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
+    // 글자가 들어오는 동안 부드러운 스크롤을 매번 걸면 따라가지 못하고 떨린다
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: loading ? 'auto' : 'smooth' })
   }, [messages, loading])
 
   const send = async (text: string) => {
@@ -54,18 +56,22 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
     const next: ChatMessage[] = [...messages, { role: 'user', content: q }]
     setMessages(next)
     setLoading(true)
+    let got = ''
     try {
-      const res = await sendChat(next)
-      setMessages([...next, { role: 'assistant', content: res.reply }])
-    } catch (e: any) {
-      setError(
-        e?.code === 'ECONNABORTED'
-          ? 'AI 응답이 너무 오래 걸립니다. 잠시 후 다시 시도하세요.'
-          : 'AI 응답을 받지 못했습니다. 잠시 후 다시 시도하세요.',
-      )
-      setMessages(next)
+      await streamChat(next, {
+        wait: () => setWaiting(true),
+        delta: d => {
+          got += d
+          setWaiting(false)
+          setMessages([...next, { role: 'assistant', content: got }])
+        },
+      })
+    } catch (e) {
+      setError(e instanceof ChatError ? e.message : 'AI 응답을 받지 못했습니다. 잠시 후 다시 시도하세요.')
+      setMessages(got ? [...next, { role: 'assistant', content: got }] : next) // 받은 데까지는 남김
     } finally {
       setLoading(false)
+      setWaiting(false)
     }
   }
 
@@ -144,7 +150,7 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
             </div>
           ))}
 
-          {loading && (
+          {loading && messages[messages.length - 1]?.role !== 'assistant' && (
             <div className="flex justify-start">
               <div className="flex gap-2.5">
                 <div className="w-7 h-7 rounded-lg bg-base-700 flex items-center justify-center shrink-0">
@@ -156,6 +162,7 @@ export default function ChatPage({ floating = false }: { floating?: boolean }) {
                     <span className="w-1.5 h-1.5 rounded-full bg-base-500 animate-pulse" style={{ animationDelay: '150ms' }} />
                     <span className="w-1.5 h-1.5 rounded-full bg-base-500 animate-pulse" style={{ animationDelay: '300ms' }} />
                   </div>
+                  {waiting && <p className="mt-1.5 text-xs text-base-400">다른 AI 분석이 끝나길 기다리는 중입니다…</p>}
                 </div>
               </div>
             </div>

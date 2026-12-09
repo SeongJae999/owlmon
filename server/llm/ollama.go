@@ -1,9 +1,11 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -186,4 +188,86 @@ func (p *OllamaProvider) Complete(ctx context.Context, systemPrompt, userPrompt 
 		return "", fmt.Errorf("Ollama 오류: %s", r.Error)
 	}
 	return r.Message.Content, nil
+}
+
+// Stream은 답을 만들어지는 대로 onDelta에 넘긴다 (챗봇 일반 답변용).
+// Ollama가 다른 요청을 처리 중이면 기다리는 동안 15초마다 onWait를 부른다 — 화면 안내와 프록시 연결 유지용.
+// 글자가 idle 동안 하나도 안 오면 끊는다. 전체 길이는 ctx로 제한한다.
+func (p *OllamaProvider) Stream(ctx context.Context, systemPrompt, userPrompt string, onWait func(), onDelta func(string)) error {
+	thinkOff := false
+	b, _ := json.Marshal(ollamaRequest{
+		Model: p.model(),
+		Messages: []ollamaMessage{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		Stream:  true,
+		Think:   &thinkOff,
+		Options: map[string]any{"temperature": 0.3, "num_predict": 800},
+	})
+
+	select {
+	case ollamaSlot <- struct{}{}:
+	default:
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		onWait()
+	wait:
+		for {
+			select {
+			case ollamaSlot <- struct{}{}:
+				break wait
+			case <-tick.C:
+				onWait()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	defer func() { <-ollamaSlot }()
+
+	const idle = 50 * time.Second // nginx proxy_read_timeout(60초) 안쪽 — 모델을 처음 올리는 시간 포함
+	httpCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := time.AfterFunc(idle, cancel)
+	defer timer.Stop()
+
+	url := strings.TrimRight(p.URL, "/") + "/api/chat"
+	req, err := http.NewRequestWithContext(httpCtx, "POST", url, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("Ollama 호출 실패 (URL %s): %w", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("Ollama HTTP %d: %s", resp.StatusCode, string(raw))
+	}
+
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		timer.Reset(idle)
+		var r ollamaResponse
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			return fmt.Errorf("Ollama 응답 파싱 실패: %w", err)
+		}
+		if r.Error != "" {
+			return fmt.Errorf("Ollama 오류: %s", r.Error)
+		}
+		if r.Message.Content != "" {
+			onDelta(r.Message.Content)
+		}
+		if r.Done {
+			return nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return errors.New("Ollama 응답이 끝나기 전에 연결이 끊김")
 }

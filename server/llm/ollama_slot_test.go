@@ -48,3 +48,30 @@ func TestSetModelAndList(t *testing.T) {
 		t.Fatalf("빈 값이면 환경변수 모델로 돌아가야 함: %q", p.Name())
 	}
 }
+
+func TestStreamSendsDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req ollamaRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		if !req.Stream {
+			t.Error("stream:true로 요청해야 함")
+		}
+		w.Write([]byte("{\"message\":{\"content\":\"안녕\"}}\n{\"message\":{\"content\":\"하세요\"}}\n{\"done\":true}\n"))
+	}))
+	defer srv.Close()
+	var got string
+	err := (&OllamaProvider{URL: srv.URL, Model: "m"}).Stream(context.Background(), "s", "u", func() {}, func(d string) { got += d })
+	if err != nil || got != "안녕하세요" {
+		t.Fatalf("got=%q err=%v", got, err)
+	}
+}
+
+func TestStreamFailsWhenCutBeforeDone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("{\"message\":{\"content\":\"반쯤\"}}\n"))
+	}))
+	defer srv.Close()
+	if err := (&OllamaProvider{URL: srv.URL}).Stream(context.Background(), "s", "u", func() {}, func(string) {}); err == nil {
+		t.Fatal("done 없이 끊긴 응답을 성공으로 처리함")
+	}
+}
