@@ -43,6 +43,9 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 	proxyHandler, _ := handler.NewProxyHandler(prometheusURL)
 	alertHandler := handler.NewAlertHandler(appCtx.ConfigStore, checker, appCtx.EmailConfig)
 	statusHandler := handler.NewStatusHandler(prometheusURL, appCtx.ConfigStore, checker, appCtx.DBPool)
+	if appCtx.AgentStore != nil {
+		statusHandler.SetRegistered(appCtx.AgentStore.List)
+	}
 	anomalyHandler := handler.NewAnomalyHandler(checker.Detector, checker.Predictor)
 	// 공용 키(OWLMON_AGENT_KEY)는 기존 설치를 옮기는 동안만 — 켜면 그 키로 온 데이터는 장비 이름 묶기가 안 된다
 	legacyKey := ""

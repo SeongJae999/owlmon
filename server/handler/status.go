@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/seongJae/owlmon/server/alert"
+	"github.com/seongJae/owlmon/server/db"
 	"github.com/seongJae/owlmon/server/prom"
 )
 
@@ -39,6 +40,8 @@ type StatusHandler struct {
 	configStore   alert.ConfigStorer
 	checker       *alert.Checker
 	dbPool        *pgxpool.Pool // 자가 진단용
+	// 등록된 서버 — 7일 넘게 꺼져 Prometheus에 없는 서버도 '연결 끊김'으로 남게. nil이면 Prometheus 기록만 씀
+	registered func(ctx context.Context) ([]db.Agent, error)
 
 	sinceMu sync.Mutex
 	since   map[string]time.Time // 임계치 초과가 처음 보인 시각. 서버를 다시 켜면 그때부터 다시 잰다
@@ -122,6 +125,9 @@ func NewStatusHandler(prometheusURL string, configStore alert.ConfigStorer, chec
 		since:         map[string]time.Time{},
 	}
 }
+
+// SetRegistered는 등록된 서버 목록을 읽는 곳을 붙임 — 지울 때까지 꺼진 서버도 목록에 남김
+func (h *StatusHandler) SetRegistered(f func(ctx context.Context) ([]db.Agent, error)) { h.registered = f }
 
 // HealthCheck는 시스템 자가 진단 결과를 반환합니다.
 // GET /api/health
@@ -301,7 +307,36 @@ func (h *StatusHandler) fetchProm() (promStatus, error) {
 	}
 	h.seenAt = now
 	st.seen = maps.Clone(h.lastSeen)
+	h.addRegistered(st.seen)
 	return st, nil
+}
+
+// addRegistered는 등록됐지만 최근 7일 기록이 없는 서버(오래 꺼짐·설치 후 한 번도 안 붙음)를 목록에 넣음.
+// 차단한 서버는 넣지 않음. 마지막 시각은 등록 기록의 마지막 접속, 없으면 등록 시각
+func (h *StatusHandler) addRegistered(seen map[string]time.Time) {
+	if h.registered == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	agents, err := h.registered(ctx)
+	if err != nil {
+		log.Printf("[status] 등록 서버 조회 실패: %v", err) // Prometheus 목록만으로 계속
+		return
+	}
+	for _, a := range agents {
+		if a.Status != "active" {
+			continue
+		}
+		if _, ok := seen[a.Name]; ok {
+			continue
+		}
+		t := a.CreatedAt
+		if a.LastSeen != nil {
+			t = *a.LastSeen
+		}
+		seen[a.Name] = t
+	}
 }
 
 func (h *StatusHandler) mergeIPs(rows []promResult, now time.Time) {
