@@ -160,6 +160,9 @@ func TestChatToolsCompare(t *testing.T) {
 		rc("메모리 제일 많이 쓰는 서버는?"),
 		rc("nserver 디스크 언제 차?"),
 		rc("db-01 디스크 며칠 버텨?"),
+		rc("server 디스크 용량이 왤케 많아?"),
+		rf("server 디스크 용량이 왤케 많아?", "그니까 96%가 뭐가 차지하는거야?"),
+		rf("그니까 96%가 뭐가 차지하는거야?", "너가 설명해준게 96%는 아니잖아"),
 	} {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 160*time.Second)
@@ -172,7 +175,11 @@ func TestChatToolsCompare(t *testing.T) {
 			r.Fail = "표 답 대상 아님"
 		default:
 			r.Before = d.answer(ctx, route, c.q, c.prev, time.Now())
-			r.After, r.Calls, err = d.toolAnswer(ctx, op, c.q, c.prev, r.Before, time.Now(), nil)
+			if route == routeDiskInfo { // 핸들러와 같이 디스크 내역은 도구를 쓰지 않는다
+				r.After = r.Before
+				break
+			}
+			r.After, r.Calls, err = d.toolAnswer(ctx, op, c.q, c.prev, "", r.Before, time.Now(), nil)
 			if err != nil {
 				r.Fail = err.Error()
 			}

@@ -1141,7 +1141,7 @@ var (
 			[3]string{"level", "로그 수준. ERROR, WARN, INFO 중 하나. 비우면 전체", ""}, toolPeriod),
 		chatToolSpec("log_insights", "AI 로그 분석이 찾은 문제(해킹 시도, 백업 실패 등)", toolHostOpt),
 		chatToolSpec("alert_history", "과거 기간에 보낸 알림 기록과 건수", toolPeriod, toolHostOpt),
-		chatToolSpec("disk_writers", "최근 24시간 디스크가 급증했을 때 기록된 쓰기 많은 프로세스", toolHost),
+		chatToolSpec("disk_writers", "최근 24시간 디스크가 급증했을 때 기록된 쓰기 많은 프로세스. 쓰는 속도일 뿐, 디스크 공간을 무엇이 차지하는지는 알 수 없다", toolHost),
 	}
 	chatToolLabels = map[string]string{
 		"fleet_status": "전체 서버 상태", "host_metrics": "상태", "disk_forecast": "디스크 예측", "recent_logs": "로그",
@@ -1257,9 +1257,27 @@ func chatNumbersOK(answer, sources string) (bad string, ok bool) {
 	return "", true
 }
 
-// toolAnswer는 실패·시간 초과·수치 검사 탈락이면 err를 돌려준다. 그때 부른 쪽은 facts(표 답)를 그대로 낸다
-func (d *ChatDeps) toolAnswer(ctx context.Context, tc ToolChatter, q, prev, facts string, now time.Time, progress func(string)) (answer string, calls []string, err error) {
+// 모델이 생각 과정 표시(<|channel|>thought …)나 입력 칸 이름을 답에 흘리는 것을 지운다
+var (
+	reChatThought   = regexp.MustCompile(`(?s)^.*<\|?channel\|?>`)
+	reChatSpecialTk = regexp.MustCompile(`<\|[^<>|]{1,30}\|>|^\s*thought\b`)
+	reChatInputTag  = regexp.MustCompile(`\[(?:기본 사실|질문|직전 질문|직전 답)\]`)
+)
+
+func chatCleanModelText(s string) string {
+	s = reChatThought.ReplaceAllString(s, "")
+	s = reChatSpecialTk.ReplaceAllString(s, "")
+	s = reChatInputTag.ReplaceAllString(s, "조회 결과")
+	return strings.TrimSpace(strings.ReplaceAll(s, "기본 사실", "조회 결과"))
+}
+
+// toolAnswer는 표 답(facts)을 그대로 두고, 모델이 도구로 새로 확인한 내용만 뒤에 덧붙인다.
+// 도구를 안 불렀으면 facts만 낸다. 실패·시간 초과·수치 검사 탈락이면 err — 부른 쪽은 facts를 그대로 낸다
+func (d *ChatDeps) toolAnswer(ctx context.Context, tc ToolChatter, q, prev, prevAnswer, facts string, now time.Time, progress func(string)) (answer string, calls []string, err error) {
 	user := "[질문] " + cleanTurn(q, 500) + "\n\n[기본 사실]\n" + facts
+	if prevAnswer != "" {
+		user = "[직전 답]\n" + cleanTurn(prevAnswer, 1200) + "\n\n" + user
+	}
 	if prev != "" {
 		user = "[직전 질문] " + cleanTurn(prev, 500) + "\n" + user
 	}
@@ -1275,14 +1293,21 @@ func (d *ChatDeps) toolAnswer(ctx context.Context, tc ToolChatter, q, prev, fact
 			return "", calls, err
 		}
 		if len(m.ToolCalls) == 0 {
-			text := strings.TrimSpace(m.Content)
-			if text == "" {
-				return "", calls, fmt.Errorf("빈 답")
+			if len(calls) == 0 {
+				return facts, calls, nil // 새로 확인한 게 없으면 표 답을 고쳐 쓰지 않는다
+			}
+			text := chatCleanModelText(m.Content)
+			if text == "" || text == "없음" {
+				return facts, calls, nil
 			}
 			if bad, ok := chatNumbersOK(text, sources); !ok {
 				return "", calls, fmt.Errorf("수치 검사 탈락: %s", bad)
 			}
-			return chatHeader(now.In(chatKST)) + " · OWL AI가 조회 결과로 쓴 답입니다\n\n" + text, calls, nil
+			// 숫자가 모두 표 답에 이미 있으면 새로 알아낸 게 없는 되풀이로 본다
+			if _, same := chatNumbersOK(text, facts); same && reChatNumber.MatchString(reChatListNo.ReplaceAllString(text, "")) {
+				return facts, calls, nil
+			}
+			return facts + "\n\n**OWL AI 추가 확인**\n" + text, calls, nil
 		}
 		if tools == nil {
 			return "", calls, fmt.Errorf("도구 한도(%d회)를 넘겨 부름", chatToolLimit)

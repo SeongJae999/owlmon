@@ -727,7 +727,7 @@ func TestToolAnswerUsesToolResult(t *testing.T) {
 	d := chatDeps(t)
 	stub := &toolStub{replies: []llm.ChatMsg{callTool("host_metrics", map[string]any{"host": "DB-01"}), {Content: "db-01의 /data는 88%입니다."}}}
 	var progress []string
-	got, calls, err := d.toolAnswer(context.Background(), stub, "db-01 어때?", "", "11월 9일 14:30 기준 · 표", chatNow, func(s string) { progress = append(progress, s) })
+	got, calls, err := d.toolAnswer(context.Background(), stub, "db-01 어때?", "", "", "11월 9일 14:30 기준 · 표", chatNow, func(s string) { progress = append(progress, s) })
 	if err != nil || !strings.Contains(got, "88%") || !reChatDataAnswer.MatchString(got) {
 		t.Fatalf("err=%v got=%q", err, got)
 	}
@@ -741,7 +741,7 @@ func TestToolAnswerUsesToolResult(t *testing.T) {
 
 func TestToolAnswerStopsAtLimit(t *testing.T) {
 	stub := &toolStub{replies: []llm.ChatMsg{callTool("fleet_status", nil)}}
-	_, calls, err := chatDeps(t).toolAnswer(context.Background(), stub, "q", "", "표", chatNow, nil)
+	_, calls, err := chatDeps(t).toolAnswer(context.Background(), stub, "q", "", "", "표", chatNow, nil)
 	if err == nil || len(calls) != chatToolLimit || stub.tools[chatToolLimit] != nil || len(stub.tools) != chatToolLimit+1 {
 		t.Errorf("한도 뒤에는 도구 없이 한 번 더 묻고 그래도 부르면 실패여야 한다: err=%v calls=%v 요청=%d", err, calls, len(stub.tools))
 	}
@@ -758,8 +758,8 @@ func TestToolRejectsUnknownHost(t *testing.T) {
 }
 
 func TestToolAnswerRejectsUnknownNumbers(t *testing.T) {
-	stub := &toolStub{replies: []llm.ChatMsg{{Content: "db-01 디스크는 97%입니다."}}}
-	if _, _, err := chatDeps(t).toolAnswer(context.Background(), stub, "q", "", "11월 9일 14:30 기준 · db-01 /data: 88%", chatNow, nil); err == nil {
+	stub := &toolStub{replies: []llm.ChatMsg{callTool("fleet_status", nil), {Content: "db-01 디스크는 97%입니다."}}}
+	if _, _, err := chatDeps(t).toolAnswer(context.Background(), stub, "q", "", "", "11월 9일 14:30 기준 · db-01 /data: 88%", chatNow, nil); err == nil {
 		t.Error("조회 결과에 없는 숫자를 통과시킴")
 	}
 	if _, ok := chatNumbersOK("1. db-01 88% (14:30)", "db-01 /data 88.4% 14:30"); !ok {
@@ -788,9 +788,43 @@ func TestToolFailureFallsBackToTable(t *testing.T) {
 	if !strings.Contains(reply, "db-01: CPU 10%") {
 		t.Errorf("표 답으로 되돌리지 않음: %q", reply)
 	}
-	h.tools = &toolStub{replies: []llm.ChatMsg{{Content: "db-01 CPU는 10%입니다."}}}
-	if _, reply := postChat(t, h, user("db-01 어때?")); !strings.Contains(reply, "OWL AI가 조회 결과로 쓴 답") {
-		t.Errorf("도구 답이 안 나감: %q", reply)
+	h.tools = &toolStub{replies: []llm.ChatMsg{callTool("fleet_status", nil), {Content: "다른 서버에도 경고는 없습니다."}}}
+	if _, reply := postChat(t, h, user("db-01 어때?")); !strings.Contains(reply, "db-01: CPU 10%") || !strings.Contains(reply, "OWL AI 추가 확인") {
+		t.Errorf("표 답 뒤에 도구 답이 붙지 않음: %q", reply)
+	}
+	// 디스크 내역은 도구를 쓰지 않는다 (쓰기 속도로 대신 답하던 문제)
+	stub := &toolStub{replies: []llm.ChatMsg{callTool("disk_writers", map[string]any{"host": "db-01"})}}
+	h = chatHandler(t, &chatStub{}, &chatStub{reply: `{"route":"disk_detail"}`})
+	h.chat, h.tools = chatDeps(t), stub
+	if _, reply := postChat(t, h, user("db-01 디스크 뭐가 차지해?")); len(stub.tools) != 0 || !strings.Contains(reply, "수집하지 않") {
+		t.Errorf("디스크 내역에 도구를 씀: 호출 %d, %q", len(stub.tools), reply)
+	}
+}
+
+func TestToolAnswerKeepsTableAndCleansText(t *testing.T) {
+	d := chatDeps(t)
+	// 도구를 안 부르고 표 답을 고쳐 쓰려 하면 표 답만 낸다
+	stub := &toolStub{replies: []llm.ChatMsg{{Content: "nserver 94%, hi-solution 83%"}}}
+	if got, _, err := d.toolAnswer(context.Background(), stub, "q", "", "", "표 답", chatNow, nil); err != nil || got != "표 답" {
+		t.Errorf("표 답을 바꿈: %q %v", got, err)
+	}
+	// 생각 과정 표시와 입력 칸 이름을 지운다, 직전 답을 모델에 넘긴다
+	stub = &toolStub{replies: []llm.ChatMsg{callTool("fleet_status", nil), {Content: "thought <channel|>[기본 사실]에는 db-01이 88%입니다."}}}
+	got, _, err := d.toolAnswer(context.Background(), stub, "q", "이전 질문", "이전 답 내용", "11월 9일 14:30 기준 · db-01 /data: 88%", chatNow, nil)
+	if err != nil || strings.Contains(got, "channel") || strings.Contains(got, "thought") || strings.Contains(got, "기본 사실") || !strings.HasPrefix(got, "11월 9일 14:30 기준 · db-01 /data: 88%") {
+		t.Errorf("정리 안 됨: %q %v", got, err)
+	}
+	// 도구를 불렀어도 표 답 숫자만 되풀이하면 버린다, 새 숫자가 있으면 남긴다
+	stub2 := &toolStub{replies: []llm.ChatMsg{callTool("disk_forecast", nil), {Content: "db-01 /data는 88%입니다. 도달 시점은 확인할 수 없습니다."}}}
+	if got, _, _ := d.toolAnswer(context.Background(), stub2, "q", "", "", "11월 9일 14:30 기준 · db-01 /data: 88%", chatNow, nil); strings.Contains(got, "추가 확인") {
+		t.Errorf("되풀이를 덧붙임: %q", got)
+	}
+	stub2 = &toolStub{replies: []llm.ChatMsg{callTool("host_metrics", map[string]any{"host": "db-01"}), {Content: "db-01 CPU는 10%입니다."}}}
+	if got, _, _ := d.toolAnswer(context.Background(), stub2, "q", "", "", "11월 9일 14:30 기준 · db-01 /data: 88%", chatNow, nil); !strings.Contains(got, "추가 확인") {
+		t.Errorf("새 숫자가 있는데 버림: %q", got)
+	}
+	if first := stub.msgs[0][1].Content; !strings.Contains(first, "[직전 답]\n이전 답 내용") {
+		t.Errorf("직전 답이 안 감: %q", first)
 	}
 }
 

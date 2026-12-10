@@ -406,7 +406,8 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 	default:
 		facts := h.chat.answer(ctx, route, q, prev, time.Now())
 		// 버튼은 AI가 멈춰도 바로 나가야 하고, 조회 실패는 모델에 넘겨 봐야 쓸 사실이 없다
-		if h.tools == nil || isChip || strings.Contains(facts, chatFetchFailed) {
+		// 디스크 내역은 수집하지 않는 데이터라 도구로 더 찾을 게 없고, 모델이 쓰기 속도 등으로 대신 답하게 된다
+		if h.tools == nil || isChip || route == routeDiskInfo || strings.Contains(facts, chatFetchFailed) {
 			reply(facts, "")
 			return
 		}
@@ -417,14 +418,25 @@ func (h *LLMHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		if out != nil {
 			progress = func(s string) { out.send(map[string]any{"progress": s}) }
 		}
-		text, calls, err := h.chat.toolAnswer(toolCtx, h.tools, q, prev, facts, time.Now(), progress)
+		prevAnswer := ""
+		for i := len(req.Messages) - 2; i >= 0; i-- {
+			if req.Messages[i].Role == "assistant" {
+				prevAnswer = req.Messages[i].Content
+				break
+			}
+		}
+		text, calls, err := h.chat.toolAnswer(toolCtx, h.tools, q, prev, prevAnswer, facts, time.Now(), progress)
 		if err != nil {
 			log.Printf("[chat] 도구 답변 실패, 표 답으로 되돌림 (도구 %v): %v", calls, err)
 			reply(facts, "")
 			return
 		}
 		log.Printf("[chat] 도구 답변 (도구 %v)", calls)
-		reply(text, h.tools.Name())
+		model := ""
+		if text != facts {
+			model = h.tools.Name()
+		}
+		reply(text, model)
 	}
 }
 
