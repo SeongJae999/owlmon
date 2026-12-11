@@ -385,12 +385,20 @@ func (s *LogStore) EnsureIndexes(ctx context.Context) error {
 	return nil
 }
 
-// Cleanup은 retentionDays보다 오래된 로그를 삭제합니다.
+// 경고 미만(INFO 등)은 장애 원인을 거슬러 볼 때만 쓰고 양이 많아 짧게 보관한다
+const infoRetentionDays = 7
+
+// Cleanup은 retentionDays보다 오래된 로그와, infoRetentionDays보다 오래된 경고 미만 로그를 삭제합니다.
 func (s *LogStore) Cleanup(ctx context.Context, retentionDays int) (int64, error) {
-	cutoff := time.Now().AddDate(0, 0, -retentionDays)
-	tag, err := s.pool.Exec(ctx, "DELETE FROM logs WHERE created_at < $1", cutoff)
+	now := time.Now()
+	tag, err := s.pool.Exec(ctx, "DELETE FROM logs WHERE created_at < $1", now.AddDate(0, 0, -retentionDays))
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	info, err := s.pool.Exec(ctx, `DELETE FROM logs WHERE created_at < $1 AND UPPER(level) IN ('INFO','DEBUG','TRACE','NOTICE','')`,
+		now.AddDate(0, 0, -infoRetentionDays))
+	if err != nil {
+		return tag.RowsAffected(), err
+	}
+	return tag.RowsAffected() + info.RowsAffected(), nil
 }
