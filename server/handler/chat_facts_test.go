@@ -683,7 +683,7 @@ func TestDiskDetailWithoutHostAsksWhich(t *testing.T) {
 
 func TestDiskDetailUnsafeMountNotInCommand(t *testing.T) {
 	snap := fleetSnapshot{Disk: map[string]map[string]float64{"h": {"/x;rm -rf /": 90}}}
-	got := renderChatDiskDetail("H", "h", snap, nil, chatNow)
+	got := renderChatDiskDetail("H", "h", snap, nil, "", chatNow)
 	if strings.Contains(got, "max-depth=1 /x") || !strings.Contains(got, "<마운트 경로>") {
 		t.Errorf("셸 글자가 든 마운트가 명령에 들어감:\n%s", got)
 	}
@@ -832,5 +832,17 @@ func TestUsageWithTwoHostsStaysRanking(t *testing.T) {
 	got := chatDeps(t).answer(context.Background(), routeUsage, "web-01이랑 db-01 중에 어디가 더 바빠?", "", chatNow)
 	if !strings.Contains(got, "web-01") || !strings.Contains(got, "db-01") {
 		t.Errorf("두 서버 비교인데 한 서버만 보여 줌:\n%s", got)
+	}
+}
+
+func TestChatDiskTopShowsAgentScan(t *testing.T) {
+	snap := fleetSnapshot{Disk: map[string]map[string]float64{"h": {"/sda1": 93}}}
+	line := "디스크 /sda1 사용률 93.0% 큰 폴더: /sda1/backup 310.2GB, /sda1/logs 42.0GB(일부) — 권한이 없어 못 읽은 폴더 2개"
+	got := renderChatDiskDetail("H", "h", snap, nil, line, chatNow)
+	if !strings.Contains(got, "- /sda1/backup 310.2GB") || !strings.Contains(got, "못 읽은 폴더 2개") || strings.Contains(got, "알 수 없습니다") {
+		t.Errorf("측정 결과가 안 보임:\n%s", got)
+	}
+	if chatDiskTop("엉뚱한 줄") != "" {
+		t.Error("형식이 다른 줄을 표시함")
 	}
 }

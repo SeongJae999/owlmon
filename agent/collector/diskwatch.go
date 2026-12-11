@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -23,12 +24,19 @@ const (
 	diskWatchRise    = 1.0 // %p — 10분 +1%p(시간당 약 +6%p)면 서버 급증 알림(+5%p/1h)보다 먼저 남는다
 	diskWatchMeasure = 5 * time.Second
 	topWriters       = 3
+
+	// 디스크가 거의 찼을 때 "무엇이 차지하나"에 답할 수 있게 큰 폴더를 잰다. 디스크를 많이 읽으므로 드물게, 짧게
+	diskTopAt    = 90.0
+	diskTopEvery = 6 * time.Hour
+	diskTopLimit = 10 * time.Second
+	diskTopN     = 10
 )
 
-// StartDiskWatch는 디스크 급증 감시를 시작합니다. report는 서버로 보낼 로그 한 줄을 받습니다.
-func StartDiskWatch(ctx context.Context, report func(line string)) {
+// StartDiskWatch는 디스크 급증 감시를 시작합니다. report는 서버로 보낼 로그 한 줄과 종류(disk-watch|disk-top)를 받습니다.
+func StartDiskWatch(ctx context.Context, report func(kind, line string)) {
 	go func() {
 		w := diskRise{hist: map[string][]float64{}}
+		scanned := map[string]time.Time{}
 		t := time.NewTicker(diskWatchEvery)
 		defer t.Stop()
 		for {
@@ -38,12 +46,16 @@ func StartDiskWatch(ctx context.Context, report func(line string)) {
 			case <-t.C:
 			}
 			_ = forEachDisk(func(p disk.PartitionStat, u *disk.UsageStat) {
+				if u.UsedPercent >= diskTopAt && time.Since(scanned[p.Mountpoint]) >= diskTopEvery {
+					scanned[p.Mountpoint] = time.Now()
+					report("disk-top", describeTop(p.Mountpoint, u.UsedPercent, topDirs(ctx, p.Mountpoint, diskTopLimit)))
+				}
 				from, ok := w.observe(p.Mountpoint, u.UsedPercent)
 				if !ok {
 					return
 				}
 				ws, note := topDiskWriters(ctx, diskWatchMeasure)
-				report(describeRise(p.Mountpoint, from, u.UsedPercent, ws, note))
+				report("disk-watch", describeRise(p.Mountpoint, from, u.UsedPercent, ws, note))
 			})
 		}
 	}()
@@ -220,6 +232,114 @@ func describeRise(mount string, from, to float64, ws []diskWriter, note string) 
 	}
 	if note != "" {
 		b.WriteString(" — " + note)
+	}
+	return b.String()
+}
+
+type dirSize struct {
+	path    string
+	bytes   uint64
+	partial bool // 권한이 없거나 시간이 모자라 일부만 잼
+}
+
+type dirScan struct {
+	dirs       []dirSize
+	unreadable int  // 권한 없어 못 읽은 폴더 수
+	timedOut   bool // limit 안에 다 못 잼
+}
+
+// topDirs는 mount 바로 아래 폴더별 크기를 limit 안에서 잰다. 다른 마운트(/proc, /home 등)로는 넘어가지 않는다.
+// 에이전트 전용 계정 권한 그대로 읽으므로 다른 계정 폴더는 못 읽고 unreadable로 센다.
+func topDirs(ctx context.Context, mount string, limit time.Duration) dirScan {
+	var res dirScan
+	mounts := map[string]bool{}
+	if ps, err := disk.Partitions(true); err == nil {
+		for _, p := range ps {
+			if p.Mountpoint != mount {
+				mounts[p.Mountpoint] = true
+			}
+		}
+	}
+	entries, err := os.ReadDir(mount)
+	if err != nil {
+		res.unreadable++
+		return res
+	}
+	deadline := time.Now().Add(limit)
+	for _, e := range entries {
+		full := filepath.Join(mount, e.Name())
+		if !e.IsDir() || mounts[full] {
+			continue
+		}
+		d := dirSize{path: full}
+		_ = filepath.WalkDir(full, func(path string, de fs.DirEntry, err error) error {
+			if err != nil {
+				if de != nil && de.IsDir() || path == full {
+					res.unreadable++
+					d.partial = true
+				}
+				return nil
+			}
+			if ctx.Err() != nil || time.Now().After(deadline) {
+				res.timedOut, d.partial = true, true
+				return filepath.SkipAll
+			}
+			if de.IsDir() && path != full && mounts[path] {
+				return filepath.SkipDir
+			}
+			if de.Type().IsRegular() {
+				if info, err := de.Info(); err == nil {
+					d.bytes += uint64(info.Size())
+				}
+			}
+			return nil
+		})
+		res.dirs = append(res.dirs, d)
+		if res.timedOut {
+			break
+		}
+	}
+	sort.Slice(res.dirs, func(i, j int) bool { return res.dirs[i].bytes > res.dirs[j].bytes })
+	if len(res.dirs) > diskTopN {
+		res.dirs = res.dirs[:diskTopN]
+	}
+	return res
+}
+
+func humanBytes(b uint64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1fGB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.0fMB", float64(b)/(1<<20))
+	}
+	return fmt.Sprintf("%.0fKB", float64(b)/(1<<10))
+}
+
+func describeTop(mount string, pct float64, s dirScan) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "디스크 %s 사용률 %.1f%% 큰 폴더: ", mount, pct)
+	if len(s.dirs) == 0 {
+		b.WriteString("없음")
+	}
+	for i, d := range s.dirs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(d.path + " " + humanBytes(d.bytes))
+		if d.partial {
+			b.WriteString("(일부)")
+		}
+	}
+	var notes []string
+	if s.unreadable > 0 {
+		notes = append(notes, fmt.Sprintf("권한이 없어 못 읽은 폴더 %d개", s.unreadable))
+	}
+	if s.timedOut {
+		notes = append(notes, fmt.Sprintf("%.0f초 안에 다 못 잼", diskTopLimit.Seconds()))
+	}
+	if len(notes) > 0 {
+		b.WriteString(" — " + strings.Join(notes, ", "))
 	}
 	return b.String()
 }

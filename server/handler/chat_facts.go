@@ -355,7 +355,14 @@ func (d *ChatDeps) answer(ctx context.Context, route, q, prev string, now time.T
 		if host == "" {
 			return withNote(renderChatUsage(head, "디스크", snap), "어느 서버 디스크인지 서버 이름을 알려 주세요.")
 		}
-		return renderChatDiskDetail(head, host, snap, d.Checker.Predictor.GetPredictions(), now)
+		top := ""
+		if d.Logs != nil {
+			var err error
+			if top, err = d.Logs.LatestLine(ctx, host, "disk-top", now.Add(-24*time.Hour)); err != nil {
+				log.Printf("[chat] 큰 폴더 기록 조회 실패: %v", err)
+			}
+		}
+		return renderChatDiskDetail(head, host, snap, d.Checker.Predictor.GetPredictions(), top, now)
 	case routeDisk:
 		return renderChatDisk(head, d.Checker.Predictor.GetPredictions(), snap, host)
 	case routeSSL:
@@ -820,7 +827,25 @@ func renderChatDisk(head string, preds []anomaly.DiskPrediction, snap fleetSnaps
 // 명령에 그대로 붙여 넣으므로 셸에서 특별한 뜻이 있는 글자가 든 마운트는 쓰지 않는다
 var reChatSafeMount = regexp.MustCompile(`^/[A-Za-z0-9._/-]{0,63}$`)
 
-func renderChatDiskDetail(head, host string, snap fleetSnapshot, preds []anomaly.DiskPrediction, now time.Time) string {
+// chatDiskTop은 에이전트의 큰 폴더 측정 줄("디스크 /x 사용률 93.0% 큰 폴더: a 3GB, b 1GB — 메모")을 목록으로 바꾼다
+func chatDiskTop(line string) string {
+	_, rest, ok := strings.Cut(line, "큰 폴더: ")
+	if !ok {
+		return ""
+	}
+	list, note, _ := strings.Cut(rest, " — ")
+	var items []string
+	for _, it := range strings.Split(list, ", ") {
+		items = append(items, "- "+chatCut(it, 120))
+	}
+	out := "**큰 폴더 (에이전트가 최근 24시간 안에 잰 값)**\n" + strings.Join(capLines(items), "\n")
+	if note != "" {
+		out += "\n" + chatCut(note, 120) + ". (일부)는 그 폴더 안을 다 못 읽어 실제보다 작게 잡힌 값입니다."
+	}
+	return out
+}
+
+func renderChatDiskDetail(head, host string, snap fleetSnapshot, preds []anomaly.DiskPrediction, top string, now time.Time) string {
 	mounts := make([]string, 0, len(snap.Disk[host]))
 	for m := range snap.Disk[host] {
 		mounts = append(mounts, m)
@@ -833,8 +858,13 @@ func renderChatDiskDetail(head, host string, snap fleetSnapshot, preds []anomaly
 			break
 		}
 	}
+	intro := "OWLmon은 마운트별 사용률만 수집하고 폴더·파일별 사용량은 수집하지 않아 무엇이 차지하는지는 알 수 없습니다. 그 서버에서 아래 명령으로 직접 확인하세요 (조회만 하는 명령입니다)."
+	topBlock := chatDiskTop(top)
+	if topBlock != "" {
+		intro = "에이전트는 권한이 있는 폴더만 읽습니다. 정확히 보려면 그 서버에서 아래 명령으로 확인하세요 (조회만 하는 명령입니다)."
+	}
 	guide := joinChat(
-		"OWLmon은 마운트별 사용률만 수집하고 폴더·파일별 사용량은 수집하지 않아 무엇이 차지하는지는 알 수 없습니다. 그 서버에서 아래 명령으로 직접 확인하세요 (조회만 하는 명령입니다).",
+		intro,
 		"- 큰 폴더 순서: `sudo du -xh --max-depth=1 "+target+" 2>/dev/null | sort -h | tail -15`\n"+
 			"- 로그(journal)가 쓰는 용량: `sudo journalctl --disk-usage`\n"+
 			"- 지웠지만 아직 열려 있어 공간을 차지하는 파일: `sudo lsof +L1`",
@@ -853,6 +883,7 @@ func renderChatDiskDetail(head, host string, snap fleetSnapshot, preds []anomaly
 		fmt.Sprintf("%s · %s 디스크 사용률 (마운트별)", head, chatLabel(host)),
 		strings.Join(capLines(lines), "\n"),
 		"**가득 차는 시점**\n"+forecast,
+		topBlock,
 		guide,
 	)
 }

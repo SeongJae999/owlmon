@@ -1,10 +1,12 @@
 package collector
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiskRise(t *testing.T) {
@@ -84,5 +86,33 @@ func TestCgroupWriteBytes(t *testing.T) {
 	}
 	if l := cgroupLabel(v1, "user.slice"); l != "사용자 로그인 세션" {
 		t.Errorf("v1 사용자 세션 이름 %q", l)
+	}
+}
+
+func TestTopDirsSortsAndSkipsFiles(t *testing.T) {
+	root := t.TempDir()
+	for name, size := range map[string]int{"big": 3 << 20, "small": 1 << 10} {
+		dir := filepath.Join(root, name, "sub")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "f"), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "loose.bin"), make([]byte, 5<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := topDirs(context.Background(), root, time.Second)
+	if len(s.dirs) != 2 || s.dirs[0].path != filepath.Join(root, "big") || s.dirs[0].bytes != 3<<20 || s.timedOut {
+		t.Fatalf("%+v", s)
+	}
+	line := describeTop(root, 93.04, s)
+	if !strings.Contains(line, "93.0%") || !strings.Contains(line, "big 3MB") {
+		t.Errorf("%s", line)
+	}
+	// 시간이 다 되면 멈추고 표시한다
+	if s := topDirs(context.Background(), root, 0); !s.timedOut || !strings.Contains(describeTop(root, 90, s), "다 못 잼") {
+		t.Errorf("시간 제한 안 지킴: %+v", s)
 	}
 }

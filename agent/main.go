@@ -149,8 +149,12 @@ func startAgent() func() {
 			log.Printf("로그 파일 수집: %d개", len(cfg.Logs.Tails))
 		}
 
-		collector.StartDiskWatch(ctx, func(line string) {
-			tailer.Push(logtail.LogEntry{Timestamp: time.Now(), Host: hostname, Source: "owlmon-agent", FilePath: "disk-watch", Line: line, Level: "WARN"})
+		collector.StartDiskWatch(ctx, func(kind, line string) {
+			level := "WARN"
+			if kind == "disk-top" {
+				level = "INFO" // 챗봇 참고용 측정 기록 — 디스크 위험은 이미 알림으로 나가므로 AI 분석에 다시 넣지 않는다
+			}
+			tailer.Push(logtail.LogEntry{Timestamp: time.Now(), Host: hostname, Source: "owlmon-agent", FilePath: kind, Line: line, Level: level})
 		})
 
 		// journald 수집 (Linux 전용 — 다른 OS에서는 stub이 자동 비활성)
