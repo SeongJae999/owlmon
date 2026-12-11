@@ -19,7 +19,7 @@ services:
       - ./data/prometheus:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.retention.time=30d"
+      - "--storage.tsdb.retention.time=365d"
       - "--web.enable-remote-write-receiver"  # Remote Write 수신 활성화
     restart: unless-stopped
 
