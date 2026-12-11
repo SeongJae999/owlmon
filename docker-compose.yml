@@ -65,7 +65,11 @@ services:
     container_name: owlmon-server
     ports:
       - "8080:8080"   # 에이전트 로그 수집·자동 업데이트
+      - "514:5514/udp" # syslog (네트워크 장비·장비 목록에 등록된 IP만 받음)
+      - "162:5162/udp" # SNMP 트랩 v1·v2c (같은 IP 제한 + 네트워크 장비 community 확인)
     environment:
+      - OWLMON_SYSLOG_ADDR=${OWLMON_SYSLOG_ADDR:-:5514}
+      - OWLMON_SNMPTRAP_ADDR=${OWLMON_SNMPTRAP_ADDR:-:5162}
       - OWLMON_USERNAME=${OWLMON_USERNAME:-admin}
       - OWLMON_PASSWORD_HASH=${OWLMON_PASSWORD_HASH}
       - OWLMON_PROMETHEUS_URL=http://prometheus:9090

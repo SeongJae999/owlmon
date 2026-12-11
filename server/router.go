@@ -3,6 +3,11 @@ package main
 import (
 	"context"
 	"log"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -12,8 +17,10 @@ import (
 	"github.com/seongJae/owlmon/server/db"
 	"github.com/seongJae/owlmon/server/handler"
 	"github.com/seongJae/owlmon/server/llm"
+	"github.com/seongJae/owlmon/server/masking"
 	"github.com/seongJae/owlmon/server/report"
 	snmppkg "github.com/seongJae/owlmon/server/snmp"
+	syslogrx "github.com/seongJae/owlmon/server/syslog"
 )
 
 // InitRouter는 API 라우팅을 초기화합니다.
@@ -303,7 +310,83 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 	if appCtx.LogStore != nil {
 		logIngestHandler := handler.NewLogHandler(appCtx.LogStore, appCtx.LogAnnotationStore, appCtx.AgentStore, legacyKey, appCtx.RulesEngine, appCtx.LogRuleMatchStore, checker.SendAlert)
 		r.Post("/api/logs/ingest", logIngestHandler.Ingest)
+		if appCtx.SNMPDeviceStore != nil {
+			startSyslog(os.Getenv("OWLMON_SYSLOG_ADDR"), os.Getenv("OWLMON_SNMPTRAP_ADDR"), appCtx.SNMPDeviceStore, appCtx.AssetStore, logIngestHandler)
+		}
 	}
 
 	return r
+}
+
+// startSyslog — 네트워크 장비 또는 장비 목록(자산)에 등록된 IP의 syslog·SNMP 트랩만 받는다. 목록은 1분마다 다시 읽음.
+// 같은 IP가 둘 다에 있으면 네트워크 장비 이름을 씀. 트랩은 네트워크 장비에 설정된 community와 같아야 받음
+func startSyslog(addr, trapAddr string, devices *db.SNMPDeviceStore, assets *db.AssetStore, logs *handler.LogHandler) {
+	if addr == "" && trapAddr == "" {
+		return
+	}
+	var mu sync.RWMutex
+	byIP, community := map[string]string{}, map[string]string{}
+	reload := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		list, err := devices.List(ctx)
+		if err != nil {
+			log.Printf("[syslog] 장비 목록 조회 실패 (이전 목록 유지): %v", err)
+			return
+		}
+		m, c := make(map[string]string, len(list)), make(map[string]string, len(list))
+		if assets != nil {
+			al, err := assets.List(ctx)
+			if err != nil {
+				log.Printf("[syslog] 장비 목록(자산) 조회 실패 (이전 목록 유지): %v", err)
+				return
+			}
+			for _, a := range al {
+				if ip := strings.TrimSpace(a.IP); ip != "" && net.ParseIP(ip) != nil {
+					m[ip] = a.HostName
+				}
+			}
+		}
+		for _, d := range list {
+			m[d.IP], c[d.IP] = d.Name, d.Community
+		}
+		mu.Lock()
+		byIP, community = m, c
+		mu.Unlock()
+	}
+	reload()
+	go func() {
+		for range time.Tick(time.Minute) {
+			reload()
+		}
+	}()
+	mask := masking.DefaultOptions()
+	lookup := func(ip string) (string, bool) {
+		mu.RLock()
+		defer mu.RUnlock()
+		name, ok := byIP[ip]
+		return name, ok
+	}
+	maskFn := func(s string) string { return masking.Mask(s, mask) }
+	if addr != "" {
+		rx := &syslogrx.Receiver{Addr: addr, Lookup: lookup, Mask: maskFn, Save: logs.StoreRecords}
+		go func() {
+			if err := rx.Run(context.Background()); err != nil {
+				log.Printf("[syslog] %s 수신을 시작하지 못함: %v", addr, err)
+			}
+		}()
+	}
+	if trapAddr != "" {
+		tx := &syslogrx.Receiver{Addr: trapAddr, Lookup: lookup, Mask: maskFn, Save: logs.StoreRecords,
+			Community: func(ip string) string {
+				mu.RLock()
+				defer mu.RUnlock()
+				return community[ip]
+			}}
+		go func() {
+			if err := tx.RunTraps(context.Background()); err != nil {
+				log.Printf("[snmptrap] %s 수신을 시작하지 못함: %v", trapAddr, err)
+			}
+		}()
+	}
 }

@@ -113,18 +113,24 @@ func (h *LogHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	ids, err := h.store.Ingest(r.Context(), records)
-	if err != nil {
+	if err := h.StoreRecords(r.Context(), records); err != nil {
 		respondError(w, http.StatusInternalServerError, "서버 내부 오류", err)
 		return
 	}
+	w.WriteHeader(http.StatusCreated)
+}
 
-	// 룰 매칭 — 비동기로 평가 + 매칭 저장 + 알림 트리거
+// StoreRecords는 저장하고 로그 감지 규칙을 비동기로 평가한다 — 에이전트 수집과 syslog 수신이 같이 씀.
+// 마스킹은 호출 쪽 몫 (저장 전에 끝나 있어야 함)
+func (h *LogHandler) StoreRecords(ctx context.Context, records []db.LogRecord) error {
+	ids, err := h.store.Ingest(ctx, records)
+	if err != nil {
+		return err
+	}
 	if h.rules != nil && h.rules.RuleCount() > 0 && len(ids) == len(records) {
 		go h.evaluateRulesAsync(records, ids)
 	}
-
-	w.WriteHeader(http.StatusCreated)
+	return nil
 }
 
 // evaluateRulesAsync는 ingest된 로그에 룰 평가 → 매칭 저장 → 알림 트리거.
