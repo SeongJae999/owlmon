@@ -846,3 +846,13 @@ func TestChatDiskTopShowsAgentScan(t *testing.T) {
 		t.Error("형식이 다른 줄을 표시함")
 	}
 }
+
+func TestExplainServerInfo(t *testing.T) {
+	got := explainServerInfo(&db.AgentSpecs{HostName: "willdev", OSPrettyName: "Debian GNU/Linux 12", KernelVersion: "6.8.12-4-pve"})
+	if !strings.Contains(got, "OS: Debian GNU/Linux 12") || !strings.Contains(got, "6.8.12-4-pve") || strings.Contains(got, "willdev") || strings.Contains(got, "가상화") {
+		t.Errorf("%q", got)
+	}
+	if explainServerInfo(&db.AgentSpecs{}) != "" {
+		t.Error("정보가 없으면 비워야 한다")
+	}
+}

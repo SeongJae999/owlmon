@@ -27,6 +27,7 @@ type LLMHandler struct {
 	cache        *llm.Cache
 	historyStore *db.AlertHistoryStore
 	Settings     *db.SettingStore // nil이면 모델을 바꿔도 재시작하면 환경변수 값으로 돌아간다
+	Specs        *db.SpecsStore   // 로그 설명에 그 서버의 OS·환경을 넘긴다 (nil이면 로그만)
 }
 
 func NewLLMHandler(provider llm.Provider, historyStore *db.AlertHistoryStore, chat *ChatDeps) *LLMHandler {
@@ -134,6 +135,7 @@ func (h *LLMHandler) ExplainLog(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Line string `json:"line"`
+		Host string `json:"host"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "잘못된 요청", http.StatusBadRequest)
@@ -151,7 +153,14 @@ func (h *LLMHandler) ExplainLog(w http.ResponseWriter, r *http.Request) {
 	masked := masking.Mask(req.Line, masking.DefaultOptions())
 	wasMasked := masked != req.Line
 
-	cacheKey := hash("explain:" + h.provider.Name() + ":" + masked)
+	// 호스트 이름은 넘기지 않는다 — 외부 provider로 나갈 수 있어 OS·환경만 붙인다
+	prompt := "[로그]\n" + masked
+	if h.Specs != nil && req.Host != "" {
+		if sp, err := h.Specs.Get(r.Context(), req.Host); err == nil && sp != nil && explainServerInfo(sp) != "" {
+			prompt = explainServerInfo(sp) + "\n\n" + prompt
+		}
+	}
+	cacheKey := hash("explain:" + h.provider.Name() + ":" + prompt)
 	if v, ok := h.cache.Get(cacheKey); ok {
 		writeJSONLLM(w, map[string]interface{}{
 			"explanation": v,
@@ -164,7 +173,7 @@ func (h *LLMHandler) ExplainLog(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 
-	text, err := h.provider.Complete(ctx, llm.SystemPromptLogExplain, masked)
+	text, err := h.provider.Complete(ctx, llm.SystemPromptLogExplain, prompt)
 	if err != nil {
 		respondError(w, http.StatusBadGateway, "LLM 호출 실패", err)
 		return
@@ -505,4 +514,17 @@ func hash(s string) string {
 func writeJSONLLM(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+func explainServerInfo(sp *db.AgentSpecs) string {
+	var parts []string
+	for _, kv := range [][2]string{{"OS", sp.OSPrettyName}, {"커널", sp.KernelVersion}, {"가상화", sp.Virtualization}, {"아키텍처", sp.Arch}} {
+		if v := strings.TrimSpace(kv[1]); v != "" {
+			parts = append(parts, kv[0]+": "+chatCut(v, 80))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[서버 정보]\n" + strings.Join(parts, "\n")
 }

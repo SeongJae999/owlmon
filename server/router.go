@@ -66,6 +66,7 @@ func InitRouter(appCtx *AppContext, checker *alert.Checker, jwtSecret, username,
 	}
 	llmHandler := handler.NewLLMHandler(llm.NewProvider(), appCtx.HistoryStore, chatDeps)
 	llmHandler.Settings = appCtx.SettingStore
+	llmHandler.Specs = appCtx.SpecsStore
 
 	r.Post("/api/auth/login", authHandler.Login)
 	r.Get("/api/health", statusHandler.HealthCheck)

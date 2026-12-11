@@ -114,13 +114,13 @@ export default function LogViewer() {
     staleTime: 5 * 60_000,
   })
 
-  const handleExplain = async (line: string) => {
+  const handleExplain = async (line: string, host?: string) => {
     setExplainLine(line)
     setExplainResult(null)
     setExplainError(null)
     setExplainLoading(true)
     try {
-      const result = await explainLog(line)
+      const result = await explainLog(line, host)
       setExplainResult(result)
     } catch (e: any) {
       setExplainError(e?.response?.data?.toString?.() || e?.message || 'AI 설명 실패')
@@ -569,7 +569,7 @@ export default function LogViewer() {
                     <div className="shrink-0 opacity-0 group-hover/row:opacity-100 transition-opacity flex items-center gap-1 mt-0.5">
                       {llmStatus?.enabled && (
                         <button
-                          onClick={() => handleExplain(g.line)}
+                          onClick={() => handleExplain(g.line, g.host)}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30"
                           title="AI가 이 로그를 한국어로 설명" aria-label="AI가 이 로그를 한국어로 설명"
                         >
@@ -689,7 +689,7 @@ export default function LogViewer() {
                     <div className="shrink-0 opacity-0 group-hover/row:opacity-100 transition-opacity flex items-center gap-1 mt-0.5">
                       {llmStatus?.enabled && (
                         <button
-                          onClick={() => handleExplain(r.line)}
+                          onClick={() => handleExplain(r.line, r.host)}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30"
                           title="AI가 이 로그를 한국어로 설명" aria-label="AI가 이 로그를 한국어로 설명"
                         >

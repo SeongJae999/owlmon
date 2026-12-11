@@ -22,8 +22,8 @@ export async function getLLMStatus(): Promise<LLMStatus> {
   return res.data
 }
 
-export async function explainLog(line: string): Promise<ExplainResult> {
-  const res = await axios.post('/api/llm/explain', { line })
+export async function explainLog(line: string, host?: string): Promise<ExplainResult> {
+  const res = await axios.post('/api/llm/explain', { line, host })
   return res.data
 }
 
